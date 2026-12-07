@@ -9,10 +9,13 @@ import { MeshGeometryManager } from './MeshGeometryManager';
 import { EditModeManager, type ScreenBoxRect } from './EditModeManager';
 import { AnimationManager } from './AnimationManager';
 import { RenderPipeline } from './RenderPipeline';
+import { TextureBaker } from './TextureBaker';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
 import { ExportManager } from './ExportManager';
 import { useLabStore, INITIAL_LIGHTING, INITIAL_RENDER_QUALITY } from '@/store/useLabStore';
 import type {
+  BakeResolution,
+  BakeTargetMode,
   CameraProjection,
   CameraViewPreset,
   EditSelectionMode,
@@ -43,6 +46,7 @@ export class PreviewEngine {
   private readonly editModeManager: EditModeManager;
   private readonly animationManager: AnimationManager;
   private readonly renderPipeline: RenderPipeline;
+  private readonly textureBaker = new TextureBaker();
   private readonly telemetryTracker = new RuntimeTelemetryTracker();
   private readonly exportManager = new ExportManager();
 
@@ -628,6 +632,69 @@ export class PreviewEngine {
     }
     useLabStore.getState().setSelectedMeshData(info);
     this.refreshSceneTree();
+  }
+
+  // --- GPU UV-Space Texture Pre-Baker (Web Guarantee) ---
+  public bakeMeshTexture(
+    meshUuid: string,
+    resolution: BakeResolution,
+    targetMode: BakeTargetMode,
+  ): { ok: boolean; message: string } {
+    const mesh = this.meshGeometryManager.getMesh(meshUuid);
+    if (!mesh) return { ok: false, message: 'Select a mesh to pre-bake.' };
+
+    if (this.editModeManager.isActive()) {
+      useLabStore.getState().setEditMode(this.editModeManager.exit());
+    }
+
+    const result = this.textureBaker.bakeMesh({
+      renderer: this.renderer,
+      mesh,
+      camera: this.cameraRig.activeCamera,
+      lighting: this.lightingManager.getState(),
+      resolution,
+      targetMode,
+    });
+
+    const info = this.meshGeometryManager.applyBakedMaterial(
+      meshUuid,
+      result.material,
+      result.previewDataUrl,
+    );
+
+    const materials = this.materialManager.syncMeshReferences(this.assetRoot);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMeshData(info);
+    this.refreshSceneTree();
+
+    return {
+      ok: true,
+      message: `Pre-baked ${resolution}×${resolution} texture for "${mesh.name}"${result.generatedUv ? ' (auto-generated UVs)' : ''}`,
+    };
+  }
+
+  public restoreMeshFromBake(meshUuid: string): void {
+    const info = this.meshGeometryManager.restoreLiveMaterialFromBake(meshUuid);
+    const materials = this.materialManager.syncMeshReferences(this.assetRoot);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMeshData(info);
+    this.refreshSceneTree();
+  }
+
+  public downloadBakedTexturePng(meshUuid: string): boolean {
+    const dataUrl = this.meshGeometryManager.getBakedPreviewDataUrl(meshUuid);
+    const mesh = this.meshGeometryManager.getMesh(meshUuid);
+    if (!dataUrl || !mesh) return false;
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    const clean = (mesh.name || 'mesh').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    link.download = `${clean}_prebaked.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return true;
   }
 
   public toggleObjectVisibility(uuid: string): void {

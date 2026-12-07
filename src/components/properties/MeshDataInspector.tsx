@@ -1,7 +1,8 @@
-import { RotateCcw, Sparkles, Triangle } from 'lucide-react';
+import { useState } from 'react';
+import { Download, Flame, RotateCcw, Sparkles, Triangle, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
-import type { MeshNormalsMode } from '@/types/lab';
+import type { BakeResolution, BakeTargetMode, MeshNormalsMode } from '@/types/lab';
 import { CollapsibleSection } from '@/components/blender/CollapsibleSection';
 import { PropertyScrubber } from '@/components/blender/PropertyScrubber';
 import { cn } from '@/utils/cn';
@@ -10,7 +11,13 @@ import { formatCount } from '@/utils/formatters';
 export interface MeshDataInspectorProps {
   onSetMeshNormals: (meshUuid: string, mode: MeshNormalsMode, angle?: number) => void;
   onResetMeshGeometry: (meshUuid: string) => void;
-  extraSlot?: React.ReactNode;
+  onBakeMeshTexture: (
+    meshUuid: string,
+    resolution: BakeResolution,
+    targetMode: BakeTargetMode,
+  ) => void;
+  onRestoreMeshFromBake: (meshUuid: string) => void;
+  onDownloadBakedPng: (meshUuid: string) => void;
 }
 
 const SHADING_OPTIONS: { id: MeshNormalsMode; label: string; hint: string }[] = [
@@ -22,9 +29,13 @@ const SHADING_OPTIONS: { id: MeshNormalsMode; label: string; hint: string }[] = 
 export function MeshDataInspector({
   onSetMeshNormals,
   onResetMeshGeometry,
-  extraSlot,
+  onBakeMeshTexture,
+  onRestoreMeshFromBake,
+  onDownloadBakedPng,
 }: MeshDataInspectorProps) {
   const meshData = useLabStore((s) => s.selectedMeshData);
+  const [bakeRes, setBakeRes] = useState<BakeResolution>(1024);
+  const [bakeTarget, setBakeTarget] = useState<BakeTargetMode>('unlit-basic');
 
   if (!meshData) {
     return (
@@ -175,8 +186,130 @@ export function MeshDataInspector({
         </div>
       </CollapsibleSection>
 
-      {/* Extra slot for UV Texture Pre-Baker (mounted in Commit 5) */}
-      {extraSlot}
+      {/* GPU UV-Space Texture Pre-Baker (Web Quality Guarantee) */}
+      <CollapsibleSection
+        title="UV Texture Pre-Baker (Web Guarantee)"
+        defaultOpen
+        badge={
+          meshData.hasBakedTexture ? (
+            <span className="rounded-[2px] bg-[#4fb36a]/25 px-1 text-[9.5px] text-[#6be08b]">
+              Baked
+            </span>
+          ) : null
+        }
+      >
+        <div className="space-y-2">
+          <p className="text-[10.5px] leading-snug text-[#9b9b9b]">
+            Pre-bake current studio lighting, IBL reflections & material look into a UV texture
+            projected directly on this mesh so even basic web renderers preserve visual fidelity.
+          </p>
+
+          {/* Resolution Picker */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] text-[#c8c8c8]">Resolution</span>
+            <div
+              role="group"
+              aria-label="Bake Texture Resolution"
+              className="grid grid-cols-3 gap-0.5 rounded-[3px] border border-[#1d1d1d] bg-[#242424] p-0.5"
+            >
+              {([512, 1024, 2048] as BakeResolution[]).map((res) => (
+                <button
+                  key={res}
+                  type="button"
+                  aria-pressed={bakeRes === res}
+                  onClick={() => setBakeRes(res)}
+                  className={cn(
+                    'font-mono-tech h-[20px] rounded-[2px] px-2 text-[10px] transition-colors',
+                    bakeRes === res
+                      ? 'bg-[#4772b3] text-white'
+                      : 'text-[#bdbdbd] hover:bg-white/[0.06] hover:text-white',
+                  )}
+                >
+                  {res}px
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Target Material Mode */}
+          <div
+            role="group"
+            aria-label="Bake Output Material Mode"
+            className="grid grid-cols-2 overflow-hidden rounded-[3px] border border-[#1d1d1d] bg-[#242424] p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={bakeTarget === 'unlit-basic'}
+              onClick={() => setBakeTarget('unlit-basic')}
+              className={cn(
+                'h-[22px] rounded-[2px] text-[10px] font-medium transition-colors',
+                bakeTarget === 'unlit-basic'
+                  ? 'bg-[#4772b3] text-white'
+                  : 'text-[#bdbdbd] hover:bg-white/[0.06] hover:text-white',
+              )}
+            >
+              Unlit Baked (Basic Web)
+            </button>
+            <button
+              type="button"
+              aria-pressed={bakeTarget === 'lit-hybrid'}
+              onClick={() => setBakeTarget('lit-hybrid')}
+              className={cn(
+                'h-[22px] rounded-[2px] text-[10px] font-medium transition-colors',
+                bakeTarget === 'lit-hybrid'
+                  ? 'bg-[#4772b3] text-white'
+                  : 'text-[#bdbdbd] hover:bg-white/[0.06] hover:text-white',
+              )}
+            >
+              Lit Hybrid PBR
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onBakeMeshTexture(meshData.uuid, bakeRes, bakeTarget)}
+            className="flex h-[26px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#ff9c2a]/70 bg-[#e87d0d]/25 text-[11px] font-semibold text-[#ffd091] hover:bg-[#e87d0d]/40"
+          >
+            <Flame className="h-3.5 w-3.5 text-[#ff9c2a]" aria-hidden="true" />
+            <span>Pre-Bake Studio Look to UV ({bakeRes}px)</span>
+          </button>
+
+          {meshData.hasBakedTexture && meshData.bakedPreviewDataUrl && (
+            <div className="space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#222222] p-1.5">
+              <div className="flex items-center justify-between text-[10px] text-[#a6a6a6]">
+                <span>Baked UV Atlas Preview</span>
+                <span className="text-[#6be08b]">Projected on Mesh · Ready for Export GLB</span>
+              </div>
+              <img
+                src={meshData.bakedPreviewDataUrl}
+                alt={`Pre-baked UV map for ${meshData.name}`}
+                className="h-[116px] w-full rounded-[2px] border border-[#383838] object-contain bg-[#181818]"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onDownloadBakedPng(meshData.uuid)}
+                  className="flex h-[23px] items-center justify-center gap-1 rounded-[3px] border border-[#5a84c4] bg-[#4772b3] text-[10.5px] font-medium text-white hover:bg-[#527fc4]"
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  Download PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRestoreMeshFromBake(meshData.uuid);
+                    toast.info(`Restored live PBR material on ${meshData.name}`);
+                  }}
+                  className="flex h-[23px] items-center justify-center gap-1 rounded-[3px] border border-[#4a4a4a] bg-[#363636] text-[10.5px] font-medium text-[#e0e0e0] hover:bg-[#444444]"
+                >
+                  <Undo2 className="h-3 w-3" aria-hidden="true" />
+                  Restore Live PBR
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </CollapsibleSection>
     </div>
   );
 }

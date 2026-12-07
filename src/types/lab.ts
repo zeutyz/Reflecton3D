@@ -58,6 +58,10 @@ export interface EditModeState {
 
 export type MeshNormalsMode = 'original' | 'flat' | 'smooth' | 'auto-smooth';
 
+export type BakeResolution = 512 | 1024 | 2048;
+
+export type BakeTargetMode = 'unlit-basic' | 'lit-hybrid';
+
 export interface MeshDataInfo {
   uuid: string;
   name: string;

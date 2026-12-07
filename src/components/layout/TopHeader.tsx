@@ -35,13 +35,17 @@ const PRESET_IDS: LightingPresetId[] = [
 ];
 
 const SHORTCUTS: [string, string][] = [
-  ['LMB Click', 'Select Object & Material'],
+  ['Tab', 'Toggle Object Mode / Edit Mode'],
+  ['1 / 2 (Edit)', 'Vertex Select / Face Select'],
+  ['B / L / A (Edit)', 'Box Select / Linked Island / All'],
+  ['Ctrl + I (Edit)', 'Invert Vertex/Face Selection'],
+  ['LMB Click', 'Select Object, Vertex, or Face'],
   ['MMB / Alt+LMB', 'Orbit Viewport'],
   ['Shift + MMB', 'Pan Viewport'],
   ['Scroll / Ctrl+MMB', 'Zoom'],
   ['F / Numpad .', 'Frame Selected'],
   ['Home', 'Frame All'],
-  ['1 / 3 / 7 (+Ctrl)', 'Front / Right / Top (Opposite)'],
+  ['1 / 3 / 7 (+Ctrl)', 'Front / Right / Top (Object Mode)'],
   ['5', 'Toggle Perspective / Orthographic'],
   ['Z', 'Cycle Shading (Rendered / Solid / Wire)'],
   ['H / Alt+H', 'Hide Selected / Unhide All'],

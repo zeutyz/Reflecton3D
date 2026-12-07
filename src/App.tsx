@@ -349,6 +349,17 @@ export function App() {
                 engineRef.current?.setMeshNormalsShading(uuid, mode, angle)
               }
               onResetMeshGeometry={(uuid) => engineRef.current?.resetMeshGeometry(uuid)}
+              onBakeMeshTexture={(uuid, res, mode) => {
+                const outcome = engineRef.current?.bakeMeshTexture(uuid, res, mode);
+                if (!outcome) return;
+                if (outcome.ok) toast.success(outcome.message);
+                else toast.warning(outcome.message);
+              }}
+              onRestoreMeshFromBake={(uuid) => engineRef.current?.restoreMeshFromBake(uuid)}
+              onDownloadBakedPng={(uuid) => {
+                const ok = engineRef.current?.downloadBakedTexturePng(uuid);
+                if (ok) toast.success('Downloaded pre-baked PNG texture');
+              }}
             />
           }
           worldContent={
