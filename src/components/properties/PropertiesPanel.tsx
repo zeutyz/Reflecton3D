@@ -1,11 +1,12 @@
 import React from 'react';
-import { Activity, Camera, Globe, Palette } from 'lucide-react';
+import { Activity, Camera, Globe, Palette, Triangle } from 'lucide-react';
 import { useLabStore } from '@/store/useLabStore';
 import type { PropertiesTabId } from '@/types/lab';
 import { cn } from '@/utils/cn';
 
 export interface PropertiesPanelProps {
   materialContent: React.ReactNode;
+  meshContent: React.ReactNode;
   worldContent: React.ReactNode;
   cameraContent: React.ReactNode;
   diagnosticsContent: React.ReactNode;
@@ -24,6 +25,13 @@ const TABS: {
     title: 'Material Properties',
     icon: Palette,
     accentClass: 'text-[#e87d6b]',
+  },
+  {
+    id: 'mesh',
+    label: 'Mesh',
+    title: 'Mesh / Object Data & Pre-Bake',
+    icon: Triangle,
+    accentClass: 'text-[#62b886]',
   },
   {
     id: 'world',
@@ -50,6 +58,7 @@ const TABS: {
 
 export function PropertiesPanel({
   materialContent,
+  meshContent,
   worldContent,
   cameraContent,
   diagnosticsContent,
@@ -110,6 +119,7 @@ export function PropertiesPanel({
 
         <div role="tabpanel" className="bl-scroll min-h-0 flex-1 overflow-y-auto bg-[#282828]">
           {activeTab === 'material' && materialContent}
+          {activeTab === 'mesh' && meshContent}
           {activeTab === 'world' && worldContent}
           {activeTab === 'camera' && cameraContent}
           {activeTab === 'diagnostics' && diagnosticsContent}

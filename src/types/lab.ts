@@ -25,7 +25,22 @@ export type CameraViewPreset = 'front' | 'back' | 'right' | 'left' | 'top' | 'bo
 
 export type LoopMode = 'repeat' | 'once' | 'pingpong';
 
-export type PropertiesTabId = 'material' | 'world' | 'camera' | 'diagnostics';
+export type PropertiesTabId = 'material' | 'mesh' | 'world' | 'camera' | 'diagnostics';
+
+export type MeshNormalsMode = 'original' | 'flat' | 'smooth' | 'auto-smooth';
+
+export interface MeshDataInfo {
+  uuid: string;
+  name: string;
+  vertices: number;
+  triangles: number;
+  materialSlotCount: number;
+  hasUv: boolean;
+  normalsMode: MeshNormalsMode;
+  autoSmoothAngle: number;
+  hasBakedTexture: boolean;
+  bakedPreviewDataUrl: string | null;
+}
 
 export type SceneNodeKind =
   | 'Scene'

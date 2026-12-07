@@ -5,6 +5,7 @@ import type {
   DiagnosticsStaticReport,
   LightingState,
   MaterialInfo,
+  MeshDataInfo,
   PropertiesTabId,
   SceneNodeInfo,
   ViewportSettings,
@@ -17,6 +18,7 @@ export interface LabStoreState {
   sceneTree: SceneNodeInfo[];
   selectedObjectUuid: string | null;
   selectedMaterialUuid: string | null;
+  selectedMeshData: MeshDataInfo | null;
   materials: MaterialInfo[];
   isComparingOriginal: boolean;
 
@@ -48,7 +50,12 @@ export interface LabStoreState {
   }) => void;
   setSceneTree: (tree: SceneNodeInfo[]) => void;
   setMaterials: (materials: MaterialInfo[]) => void;
-  setSelection: (objectUuid: string | null, materialUuid?: string | null) => void;
+  setSelection: (
+    objectUuid: string | null,
+    materialUuid?: string | null,
+    meshData?: MeshDataInfo | null,
+  ) => void;
+  setSelectedMeshData: (meshData: MeshDataInfo | null) => void;
   setSelectedMaterialUuid: (materialUuid: string | null) => void;
   setComparingOriginal: (comparing: boolean) => void;
   setLighting: (patch: Partial<LightingState>) => void;
@@ -108,6 +115,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
   sceneTree: [],
   selectedObjectUuid: null,
   selectedMaterialUuid: null,
+  selectedMeshData: null,
   materials: [],
   isComparingOriginal: false,
 
@@ -137,6 +145,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
       animation,
       selectedObjectUuid,
       selectedMaterialUuid: selectedMaterialUuid ?? materials[0]?.uuid ?? null,
+      selectedMeshData: null,
       isComparingOriginal: false,
       isLoading: false,
       loadError: null,
@@ -144,12 +153,15 @@ export const useLabStore = create<LabStoreState>((set) => ({
 
   setSceneTree: (sceneTree) => set({ sceneTree }),
   setMaterials: (materials) => set({ materials }),
-  setSelection: (selectedObjectUuid, selectedMaterialUuid) =>
+  setSelection: (selectedObjectUuid, selectedMaterialUuid, selectedMeshData) =>
     set((state) => ({
       selectedObjectUuid,
       selectedMaterialUuid:
         selectedMaterialUuid !== undefined ? selectedMaterialUuid : state.selectedMaterialUuid,
+      selectedMeshData:
+        selectedMeshData !== undefined ? selectedMeshData : state.selectedMeshData,
     })),
+  setSelectedMeshData: (selectedMeshData) => set({ selectedMeshData }),
   setSelectedMaterialUuid: (selectedMaterialUuid) => set({ selectedMaterialUuid }),
   setComparingOriginal: (isComparingOriginal) => set({ isComparingOriginal }),
   setLighting: (patch) => set((state) => ({ lighting: { ...state.lighting, ...patch } })),

@@ -5,6 +5,7 @@ import { AssetLoader, disposeObject3D } from './AssetLoader';
 import { createDemoAsset } from './DemoAssetFactory';
 import { SelectionManager } from './SelectionManager';
 import { MaterialManager } from './MaterialManager';
+import { MeshGeometryManager } from './MeshGeometryManager';
 import { AnimationManager } from './AnimationManager';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
 import { ExportManager } from './ExportManager';
@@ -17,6 +18,7 @@ import type {
   LightingState,
   LoopMode,
   MaterialEditableValues,
+  MeshNormalsMode,
   NavigationMode,
   ShadingMode,
   WebsiteExportConfig,
@@ -32,6 +34,7 @@ export class PreviewEngine {
   private readonly assetLoader: AssetLoader;
   private readonly selectionManager: SelectionManager;
   private readonly materialManager: MaterialManager;
+  private readonly meshGeometryManager: MeshGeometryManager;
   private readonly animationManager: AnimationManager;
   private readonly telemetryTracker = new RuntimeTelemetryTracker();
   private readonly exportManager = new ExportManager();
@@ -93,6 +96,7 @@ export class PreviewEngine {
     this.assetLoader = new AssetLoader(this.renderer);
     this.selectionManager = new SelectionManager(this.scene);
     this.materialManager = new MaterialManager();
+    this.meshGeometryManager = new MeshGeometryManager();
     this.animationManager = new AnimationManager();
 
     this.animationManager.setOnFinished(() => {
@@ -142,7 +146,11 @@ export class PreviewEngine {
         );
         useLabStore
           .getState()
-          .setSelection(picked.objectUuid, picked.firstMaterialUuid ?? undefined);
+          .setSelection(
+            picked.objectUuid,
+            picked.firstMaterialUuid ?? undefined,
+            this.meshGeometryManager.getMeshDataInfo(picked.objectUuid),
+          );
       }
     };
 
@@ -208,6 +216,7 @@ export class PreviewEngine {
     this.scene.add(root);
 
     const materials = this.materialManager.indexAsset(root);
+    this.meshGeometryManager.indexAsset(root);
     this.selectionManager.setAssetRoot(root);
     const animState = this.animationManager.load(root, animations);
     const sceneTree = this.selectionManager.buildSceneTree(
@@ -340,7 +349,34 @@ export class PreviewEngine {
     const result = this.selectionManager.selectByUuid(uuid);
     useLabStore
       .getState()
-      .setSelection(result.objectUuid, result.firstMaterialUuid ?? undefined);
+      .setSelection(
+        result.objectUuid,
+        result.firstMaterialUuid ?? undefined,
+        this.meshGeometryManager.getMeshDataInfo(result.objectUuid),
+      );
+  }
+
+  // --- Mesh Geometry & Normals Smoothing (Flat / Smooth / Auto Smooth) ---
+  public setMeshNormalsShading(meshUuid: string, mode: MeshNormalsMode, angle?: number): void {
+    const info = this.meshGeometryManager.setNormalsShading(meshUuid, mode, angle);
+    // Refresh selection outline geometry reference since mesh.geometry changed
+    if (useLabStore.getState().selectedObjectUuid === meshUuid) {
+      this.selectionManager.selectByUuid(meshUuid);
+    }
+    useLabStore.getState().setSelectedMeshData(info);
+  }
+
+  public resetMeshGeometry(meshUuid: string): void {
+    const info = this.meshGeometryManager.resetMeshGeometry(meshUuid);
+    if (this.assetRoot) {
+      const materials = this.materialManager.indexAsset(this.assetRoot);
+      useLabStore.getState().setMaterials(materials);
+    }
+    if (useLabStore.getState().selectedObjectUuid === meshUuid) {
+      this.selectionManager.selectByUuid(meshUuid);
+    }
+    useLabStore.getState().setSelectedMeshData(info);
+    this.refreshSceneTree();
   }
 
   public toggleObjectVisibility(uuid: string): void {
@@ -554,6 +590,7 @@ export class PreviewEngine {
     this.renderer.domElement.removeEventListener('pointerup', this.onCanvasPointerUpBound);
 
     this.animationManager.dispose();
+    this.meshGeometryManager.dispose();
     this.selectionManager.dispose();
     this.lightingManager.dispose();
     this.assetLoader.dispose();

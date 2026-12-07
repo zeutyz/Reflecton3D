@@ -12,6 +12,7 @@ import { NavigationGizmo } from '@/components/viewport/NavigationGizmo';
 import { OutlinerPanel } from '@/components/outliner/OutlinerPanel';
 import { PropertiesPanel } from '@/components/properties/PropertiesPanel';
 import { MaterialInspector } from '@/components/properties/MaterialInspector';
+import { MeshDataInspector } from '@/components/properties/MeshDataInspector';
 import { LightingInspector } from '@/components/properties/LightingInspector';
 import { CameraInspector } from '@/components/properties/CameraInspector';
 import { DiagnosticsPanel } from '@/components/properties/DiagnosticsPanel';
@@ -254,6 +255,14 @@ export function App() {
               }
               onExportGlb={handleExportGlb}
               onCopyMaterialDiff={handleCopyMaterialDiff}
+            />
+          }
+          meshContent={
+            <MeshDataInspector
+              onSetMeshNormals={(uuid, mode, angle) =>
+                engineRef.current?.setMeshNormalsShading(uuid, mode, angle)
+              }
+              onResetMeshGeometry={(uuid) => engineRef.current?.resetMeshGeometry(uuid)}
             />
           }
           worldContent={
