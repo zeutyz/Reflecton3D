@@ -400,8 +400,10 @@ export class LightingManager {
 
   private applyLightIntensities(): void {
     const meta = LIGHTING_PRESETS[this.state.preset];
-    const scale = this.state.lightIntensity;
+    const scale = this.state.presetRigEnabled ? this.state.lightIntensity : 0;
+    this.lightRigGroup.visible = this.state.presetRigEnabled;
     this.keyLight.intensity = meta.keyIntensity * scale;
+    this.keyLight.castShadow = this.state.presetRigEnabled && this.state.shadowsEnabled;
     this.fillLight.intensity = meta.fillIntensity * scale;
     this.rimLight.intensity = meta.rimIntensity * scale;
     this.hemiLight.intensity = meta.hemiIntensity * scale;
@@ -416,6 +418,7 @@ export class LightingManager {
   }
 
   private applyRendererAndBackground(): void {
+    this.renderer.shadowMap.enabled = this.state.shadowsEnabled;
     this.renderer.toneMapping = TONE_MAPPING_MAP[this.state.toneMapping];
     this.renderer.toneMappingExposure = this.state.exposure;
 

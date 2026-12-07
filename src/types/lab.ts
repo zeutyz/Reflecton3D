@@ -37,7 +37,67 @@ export type CameraViewPreset = 'front' | 'back' | 'right' | 'left' | 'top' | 'bo
 
 export type LoopMode = 'repeat' | 'once' | 'pingpong';
 
-export type PropertiesTabId = 'material' | 'mesh' | 'animation' | 'world' | 'camera' | 'diagnostics';
+export type PropertiesTabId = 'world' | 'material' | 'mesh' | 'animation' | 'camera' | 'diagnostics';
+
+export type SceneLightKind = 'sun' | 'area' | 'spot' | 'point';
+
+export type ScenePrimitiveKind =
+  | 'studio-floor'
+  | 'cyclorama'
+  | 'pedestal'
+  | 'cube'
+  | 'sphere'
+  | 'cylinder';
+
+export type TransformMode = 'off' | 'translate' | 'rotate' | 'scale';
+
+export type TransformSpace = 'world' | 'local';
+
+export interface TransformSnapshot {
+  position: [number, number, number];
+  rotationDeg: [number, number, number];
+  scale: [number, number, number];
+}
+
+export interface SceneLightInfo {
+  uuid: string;
+  name: string;
+  kind: SceneLightKind;
+  enabled: boolean;
+  color: string; // #rrggbb
+  kelvin: number; // 1800..12000
+  useKelvin: boolean;
+  intensity: number;
+  castShadow: boolean;
+  supportsShadow: boolean;
+  shadowMapSize: 512 | 1024 | 2048;
+  shadowBias: number;
+  shadowRadius: number;
+  shadowFrustum: number; // Sun ortho shadow half-size
+  width: number; // Area light width
+  height: number; // Area light height
+  angleDeg: number; // Spot cone angle in degrees
+  penumbra: number; // Spot penumbra 0..1
+  distance: number; // Point/Spot attenuation distance
+  decay: number; // Point/Spot physical decay
+  position: [number, number, number];
+  rotationDeg: [number, number, number];
+}
+
+export interface ScenePrimitiveInfo {
+  uuid: string;
+  name: string;
+  kind: ScenePrimitiveKind;
+  visible: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  position: [number, number, number];
+  rotationDeg: [number, number, number];
+  scale: [number, number, number];
+  color: string;
+  roughness: number;
+  metalness: number;
+}
 
 export type InteractionMode = 'object' | 'edit';
 
@@ -161,6 +221,8 @@ export interface MaterialDiffEntry {
 export interface LightingState {
   preset: LightingPresetId;
   customEnvName: string | null;
+  presetRigEnabled: boolean;
+  shadowsEnabled: boolean;
   environmentIntensity: number; // 0..3
   lightIntensity: number; // 0..4
   exposure: number; // 0.1..3
@@ -176,7 +238,10 @@ export interface ViewportSettings {
   showAxes: boolean;
   showStatsOverlay: boolean;
   showSelectionOverlay: boolean;
+  showLightHelpers: boolean;
   selectionOpacity: number; // 0..0.6 (default 0.12 - near transparent)
+  transformMode: TransformMode;
+  transformSpace: TransformSpace;
   navigationMode: NavigationMode;
   projection: CameraProjection;
   fov: number;

@@ -9,7 +9,10 @@ import type {
   MeshDataInfo,
   PropertiesTabId,
   RenderQualityState,
+  SceneLightInfo,
   SceneNodeInfo,
+  ScenePrimitiveInfo,
+  TransformSnapshot,
   ViewportSettings,
 } from '@/types/lab';
 
@@ -21,6 +24,9 @@ export interface LabStoreState {
   selectedObjectUuid: string | null;
   selectedMaterialUuid: string | null;
   selectedMeshData: MeshDataInfo | null;
+  selectedTransform: TransformSnapshot | null;
+  sceneLights: SceneLightInfo[];
+  scenePrimitives: ScenePrimitiveInfo[];
   editMode: EditModeState;
   materials: MaterialInfo[];
   isComparingOriginal: boolean;
@@ -60,6 +66,8 @@ export interface LabStoreState {
     meshData?: MeshDataInfo | null,
   ) => void;
   setSelectedMeshData: (meshData: MeshDataInfo | null) => void;
+  setSelectedTransform: (transform: TransformSnapshot | null) => void;
+  setSceneElements: (lights: SceneLightInfo[], primitives: ScenePrimitiveInfo[]) => void;
   setEditMode: (patch: Partial<EditModeState>) => void;
   setSelectedMaterialUuid: (materialUuid: string | null) => void;
   setComparingOriginal: (comparing: boolean) => void;
@@ -76,6 +84,8 @@ export interface LabStoreState {
 export const INITIAL_LIGHTING: LightingState = {
   preset: 'studio-soft',
   customEnvName: null,
+  presetRigEnabled: true,
+  shadowsEnabled: true,
   environmentIntensity: 1.0,
   lightIntensity: 1.2,
   exposure: 1.0,
@@ -101,7 +111,10 @@ export const INITIAL_VIEWPORT: ViewportSettings = {
   showAxes: true,
   showStatsOverlay: true,
   showSelectionOverlay: true,
+  showLightHelpers: true,
   selectionOpacity: 0.12,
+  transformMode: 'translate',
+  transformSpace: 'world',
   navigationMode: 'blender',
   projection: 'perspective',
   fov: 45,
@@ -151,6 +164,9 @@ export const useLabStore = create<LabStoreState>((set) => ({
   selectedObjectUuid: null,
   selectedMaterialUuid: null,
   selectedMeshData: null,
+  selectedTransform: null,
+  sceneLights: [],
+  scenePrimitives: [],
   editMode: INITIAL_EDIT_MODE,
   materials: [],
   isComparingOriginal: false,
@@ -158,7 +174,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
   lighting: INITIAL_LIGHTING,
   renderQuality: INITIAL_RENDER_QUALITY,
   viewport: INITIAL_VIEWPORT,
-  activePropertiesTab: 'material',
+  activePropertiesTab: 'world',
   showRightDock: true,
   showTimelineDock: true,
   animation: INITIAL_ANIMATION,
@@ -200,6 +216,8 @@ export const useLabStore = create<LabStoreState>((set) => ({
         selectedMeshData !== undefined ? selectedMeshData : state.selectedMeshData,
     })),
   setSelectedMeshData: (selectedMeshData) => set({ selectedMeshData }),
+  setSelectedTransform: (selectedTransform) => set({ selectedTransform }),
+  setSceneElements: (sceneLights, scenePrimitives) => set({ sceneLights, scenePrimitives }),
   setEditMode: (patch) => set((state) => ({ editMode: { ...state.editMode, ...patch } })),
   setSelectedMaterialUuid: (selectedMaterialUuid) => set({ selectedMaterialUuid }),
   setComparingOriginal: (isComparingOriginal) => set({ isComparingOriginal }),
