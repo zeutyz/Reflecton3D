@@ -1,0 +1,268 @@
+import * as THREE from 'three';
+import type { SceneNodeInfo, SceneNodeKind } from '@/types/lab';
+
+function classifyNode(obj: THREE.Object3D): SceneNodeKind {
+  if ((obj as THREE.SkinnedMesh).isSkinnedMesh) return 'SkinnedMesh';
+  if ((obj as THREE.Mesh).isMesh) return 'Mesh';
+  if ((obj as THREE.Bone).isBone) return 'Bone';
+  if ((obj as THREE.Light).isLight) return 'Light';
+  if ((obj as THREE.Camera).isCamera) return 'Camera';
+  if ((obj as THREE.Scene).isScene) return 'Scene';
+  if ((obj as THREE.Group).isGroup) return 'Group';
+  return 'Object3D';
+}
+
+export class SelectionManager {
+  private readonly scene: THREE.Scene;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly ndc = new THREE.Vector2();
+
+  private assetRoot: THREE.Object3D | null = null;
+  private objectMap = new Map<string, THREE.Object3D>();
+  private selectedObject: THREE.Object3D | null = null;
+
+  // Dedicated overlay kept strictly outside assetRoot so GLB export stays pristine
+  private readonly overlayGroup = new THREE.Group();
+  private overlayMesh: THREE.LineSegments | THREE.Box3Helper | null = null;
+
+  private readonly edgeMaterial = new THREE.LineBasicMaterial({
+    color: new THREE.Color('#e87d0d'),
+    transparent: true,
+    opacity: 0.92,
+    depthTest: true,
+  });
+
+  constructor(scene: THREE.Scene) {
+    this.scene = scene;
+    this.overlayGroup.name = '__PreviewLab_SelectionOverlay';
+    this.overlayGroup.renderOrder = 999;
+    this.scene.add(this.overlayGroup);
+  }
+
+  public setAssetRoot(root: THREE.Object3D | null): void {
+    this.clearSelection();
+    this.assetRoot = root;
+    this.objectMap.clear();
+
+    if (root) {
+      root.traverse((obj) => {
+        this.objectMap.set(obj.uuid, obj);
+      });
+    }
+  }
+
+  public buildSceneTree(modifiedMaterialUuids: Set<string>): SceneNodeInfo[] {
+    if (!this.assetRoot) return [];
+
+    const visit = (obj: THREE.Object3D): SceneNodeInfo => {
+      const matUuids: string[] = [];
+      let hasModifiedMaterial = false;
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh && mesh.material) {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          matUuids.push(m.uuid);
+          if (modifiedMaterialUuids.has(m.uuid)) {
+            hasModifiedMaterial = true;
+          }
+        }
+      }
+
+      const kind = classifyNode(obj);
+      const fallbackName = `${kind}_${obj.id}`;
+
+      return {
+        uuid: obj.uuid,
+        name: obj.name?.trim() || fallbackName,
+        kind,
+        visible: obj.visible,
+        materialUuids: matUuids,
+        hasModifiedMaterial,
+        children: obj.children.map(visit),
+      };
+    };
+
+    return [visit(this.assetRoot)];
+  }
+
+  public getObjectByUuid(uuid: string | null): THREE.Object3D | null {
+    if (!uuid) return null;
+    return this.objectMap.get(uuid) ?? null;
+  }
+
+  public getSelectedObject(): THREE.Object3D | null {
+    return this.selectedObject;
+  }
+
+  public selectByUuid(uuid: string | null): {
+    objectUuid: string | null;
+    firstMaterialUuid: string | null;
+  } {
+    this.disposeOverlayMesh();
+    if (!uuid) {
+      this.selectedObject = null;
+      return { objectUuid: null, firstMaterialUuid: null };
+    }
+
+    const obj = this.objectMap.get(uuid) ?? null;
+    this.selectedObject = obj;
+
+    if (!obj) {
+      return { objectUuid: null, firstMaterialUuid: null };
+    }
+
+    this.createOverlayForObject(obj);
+
+    let firstMaterialUuid: string | null = null;
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh && mesh.material) {
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      firstMaterialUuid = mat?.uuid ?? null;
+    }
+
+    return { objectUuid: obj.uuid, firstMaterialUuid };
+  }
+
+  public clearSelection(): void {
+    this.selectedObject = null;
+    this.disposeOverlayMesh();
+  }
+
+  public pickAtClientPoint(
+    clientX: number,
+    clientY: number,
+    domElement: HTMLElement,
+    camera: THREE.Camera,
+  ): { objectUuid: string | null; firstMaterialUuid: string | null } {
+    if (!this.assetRoot) {
+      return { objectUuid: null, firstMaterialUuid: null };
+    }
+
+    const rect = domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return { objectUuid: null, firstMaterialUuid: null };
+    }
+
+    this.ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.ndc, camera);
+    const hits = this.raycaster.intersectObject(this.assetRoot, true);
+    const visibleHit = hits.find((hit) => this.isEffectivelyVisible(hit.object));
+
+    if (!visibleHit) {
+      this.clearSelection();
+      return { objectUuid: null, firstMaterialUuid: null };
+    }
+
+    return this.selectByUuid(visibleHit.object.uuid);
+  }
+
+  public toggleVisibility(uuid: string): boolean {
+    const obj = this.objectMap.get(uuid);
+    if (!obj) return false;
+    obj.visible = !obj.visible;
+    if (this.selectedObject === obj && this.overlayMesh) {
+      this.overlayMesh.visible = obj.visible;
+    }
+    return obj.visible;
+  }
+
+  public hideSelected(): boolean {
+    if (!this.selectedObject || this.selectedObject === this.assetRoot) return false;
+    this.selectedObject.visible = false;
+    if (this.overlayMesh) this.overlayMesh.visible = false;
+    return true;
+  }
+
+  public unhideAll(): number {
+    let count = 0;
+    this.objectMap.forEach((obj) => {
+      if (!obj.visible) {
+        obj.visible = true;
+        count += 1;
+      }
+    });
+    if (this.overlayMesh && this.selectedObject) {
+      this.overlayMesh.visible = true;
+    }
+    return count;
+  }
+
+  public getSelectedBoundingBox(): THREE.Box3 | null {
+    if (!this.selectedObject) return null;
+    this.selectedObject.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.selectedObject);
+    return box.isEmpty() ? null : box;
+  }
+
+  public updateOverlayTransform(): void {
+    if (!this.selectedObject || !this.overlayMesh) return;
+
+    const visible = this.isEffectivelyVisible(this.selectedObject);
+    this.overlayMesh.visible = visible;
+    if (!visible) return;
+
+    if (this.overlayMesh instanceof THREE.Box3Helper) {
+      this.selectedObject.updateMatrixWorld(true);
+      this.overlayMesh.box.setFromObject(this.selectedObject);
+    } else if (this.overlayMesh instanceof THREE.LineSegments) {
+      this.selectedObject.updateMatrixWorld(true);
+      this.overlayMesh.matrixAutoUpdate = false;
+      this.overlayMesh.matrix.copy(this.selectedObject.matrixWorld);
+      // Slight uniform scale bias avoids z-fighting on sharp edges
+      const bias = new THREE.Matrix4().makeScale(1.0025, 1.0025, 1.0025);
+      this.overlayMesh.matrix.multiply(bias);
+      this.overlayMesh.matrixWorldNeedsUpdate = true;
+    }
+  }
+
+  private createOverlayForObject(obj: THREE.Object3D): void {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh && mesh.geometry && !(obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 24);
+      const line = new THREE.LineSegments(edgesGeo, this.edgeMaterial);
+      line.name = '__PreviewLab_SelectionEdges';
+      line.frustumCulled = false;
+      this.overlayMesh = line;
+      this.overlayGroup.add(line);
+      this.updateOverlayTransform();
+      return;
+    }
+
+    obj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj);
+    if (!box.isEmpty()) {
+      const helper = new THREE.Box3Helper(box, new THREE.Color('#e87d0d'));
+      helper.name = '__PreviewLab_SelectionBox';
+      this.overlayMesh = helper;
+      this.overlayGroup.add(helper);
+    }
+  }
+
+  private isEffectivelyVisible(obj: THREE.Object3D): boolean {
+    let curr: THREE.Object3D | null = obj;
+    while (curr) {
+      if (!curr.visible) return false;
+      curr = curr.parent;
+    }
+    return true;
+  }
+
+  private disposeOverlayMesh(): void {
+    if (!this.overlayMesh) return;
+    this.overlayGroup.remove(this.overlayMesh);
+    if (this.overlayMesh instanceof THREE.Box3Helper) {
+      this.overlayMesh.dispose();
+    } else if (this.overlayMesh instanceof THREE.LineSegments) {
+      this.overlayMesh.geometry.dispose();
+    }
+    this.overlayMesh = null;
+  }
+
+  public dispose(): void {
+    this.disposeOverlayMesh();
+    this.edgeMaterial.dispose();
+    this.scene.remove(this.overlayGroup);
+  }
+}
