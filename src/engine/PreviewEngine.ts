@@ -6,6 +6,7 @@ import { createDemoAsset } from './DemoAssetFactory';
 import { SelectionManager } from './SelectionManager';
 import { MaterialManager } from './MaterialManager';
 import { MeshGeometryManager } from './MeshGeometryManager';
+import { EditModeManager, type ScreenBoxRect } from './EditModeManager';
 import { AnimationManager } from './AnimationManager';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
 import { ExportManager } from './ExportManager';
@@ -13,6 +14,7 @@ import { useLabStore, INITIAL_LIGHTING } from '@/store/useLabStore';
 import type {
   CameraProjection,
   CameraViewPreset,
+  EditSelectionMode,
   GltfMetadata,
   LightingPresetId,
   LightingState,
@@ -35,6 +37,7 @@ export class PreviewEngine {
   private readonly selectionManager: SelectionManager;
   private readonly materialManager: MaterialManager;
   private readonly meshGeometryManager: MeshGeometryManager;
+  private readonly editModeManager: EditModeManager;
   private readonly animationManager: AnimationManager;
   private readonly telemetryTracker = new RuntimeTelemetryTracker();
   private readonly exportManager = new ExportManager();
@@ -97,6 +100,7 @@ export class PreviewEngine {
     this.selectionManager = new SelectionManager(this.scene);
     this.materialManager = new MaterialManager();
     this.meshGeometryManager = new MeshGeometryManager();
+    this.editModeManager = new EditModeManager(this.scene);
     this.animationManager = new AnimationManager();
 
     this.animationManager.setOnFinished(() => {
@@ -138,6 +142,18 @@ export class PreviewEngine {
       );
       this.pointerDownPos = null;
       if (dist <= 4) {
+        if (this.editModeManager.isActive()) {
+          const editState = this.editModeManager.pickAtClientPoint(
+            e.clientX,
+            e.clientY,
+            this.renderer.domElement,
+            this.cameraRig.activeCamera,
+            e.shiftKey,
+          );
+          useLabStore.getState().setEditMode(editState);
+          return;
+        }
+
         const picked = this.selectionManager.pickAtClientPoint(
           e.clientX,
           e.clientY,
@@ -205,6 +221,10 @@ export class PreviewEngine {
     animations: THREE.AnimationClip[],
     metadata: GltfMetadata,
   ): void {
+    if (this.editModeManager.isActive()) {
+      this.editModeManager.exit();
+    }
+
     if (this.assetRoot) {
       this.scene.remove(this.assetRoot);
       disposeObject3D(this.assetRoot);
@@ -346,6 +366,11 @@ export class PreviewEngine {
 
   // --- Selection & Outliner Actions ---
   public selectObject(uuid: string | null): void {
+    if (this.editModeManager.isActive() && this.editModeManager.getActiveMesh()?.uuid !== uuid) {
+      const exited = this.editModeManager.exit();
+      useLabStore.getState().setEditMode(exited);
+    }
+
     const result = this.selectionManager.selectByUuid(uuid);
     useLabStore
       .getState()
@@ -356,18 +381,193 @@ export class PreviewEngine {
       );
   }
 
+  // --- Blender Edit Mode (Tab) & Multi-Material Assign ---
+  public toggleEditMode(): { ok: boolean; active: boolean; message?: string } {
+    if (this.editModeManager.isActive()) {
+      const prevMeshUuid = this.editModeManager.getActiveMesh()?.uuid ?? null;
+      const state = this.editModeManager.exit();
+      useLabStore.getState().setEditMode(state);
+      if (prevMeshUuid) {
+        this.selectionManager.selectByUuid(prevMeshUuid);
+      }
+      return { ok: true, active: false };
+    }
+
+    const selected = this.selectionManager.getSelectedObject();
+    let targetMesh: THREE.Mesh | null =
+      selected && (selected as THREE.Mesh).isMesh ? (selected as THREE.Mesh) : null;
+
+    // Convenience: if a Group is selected, enter Edit Mode on its first child Mesh
+    if (!targetMesh && selected) {
+      selected.traverse((child) => {
+        if (!targetMesh && (child as THREE.Mesh).isMesh) {
+          targetMesh = child as THREE.Mesh;
+        }
+      });
+    }
+
+    // Convenience: if nothing selected yet, pick the first mesh in the asset
+    if (!targetMesh && this.assetRoot) {
+      this.assetRoot.traverse((child) => {
+        if (!targetMesh && (child as THREE.Mesh).isMesh) {
+          targetMesh = child as THREE.Mesh;
+        }
+      });
+    }
+
+    if (!targetMesh) {
+      return { ok: false, active: false, message: 'Select a mesh object to enter Edit Mode.' };
+    }
+
+    if ((targetMesh as THREE.SkinnedMesh).isSkinnedMesh) {
+      return {
+        ok: false,
+        active: false,
+        message: 'Edit Mode vertex/face assign is not supported on rigged SkinnedMesh yet.',
+      };
+    }
+
+    // Select that mesh in store, hide Object Mode orange rim so Edit Mode cage & vertices stay crisp
+    const sel = this.selectionManager.selectByUuid(targetMesh.uuid);
+    this.selectionManager.clearSelection();
+    const editState = this.editModeManager.enter(targetMesh);
+
+    const store = useLabStore.getState();
+    store.setSelection(
+      targetMesh.uuid,
+      sel.firstMaterialUuid ?? undefined,
+      this.meshGeometryManager.getMeshDataInfo(targetMesh.uuid),
+    );
+    store.setEditMode(editState);
+    return { ok: true, active: true };
+  }
+
+  public setEditSelectionMode(mode: EditSelectionMode): void {
+    const state = this.editModeManager.setSelectionMode(mode);
+    useLabStore.getState().setEditMode(state);
+  }
+
+  public setBoxSelectActive(active: boolean): void {
+    const state = this.editModeManager.setBoxSelectActive(active);
+    useLabStore.getState().setEditMode(state);
+  }
+
+  public performBoxSelect(rect: ScreenBoxRect, additive: boolean): void {
+    const state = this.editModeManager.boxSelect(
+      rect,
+      this.renderer.domElement,
+      this.cameraRig.activeCamera,
+      additive,
+    );
+    useLabStore.getState().setEditMode(state);
+  }
+
+  public editSelectAllToggle(): void {
+    const state = this.editModeManager.selectAllToggle();
+    useLabStore.getState().setEditMode(state);
+  }
+
+  public editDeselectAll(): void {
+    const state = this.editModeManager.deselectAll();
+    useLabStore.getState().setEditMode(state);
+  }
+
+  public editInvertSelection(): void {
+    const state = this.editModeManager.invertSelection();
+    useLabStore.getState().setEditMode(state);
+  }
+
+  public editSelectLinked(): void {
+    const state = this.editModeManager.selectLinked();
+    useLabStore.getState().setEditMode(state);
+  }
+
+  public createNewMaterial(name?: string): string {
+    const { materials, newMaterialUuid } = this.materialManager.createNewMaterial(name);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMaterialUuid(newMaterialUuid);
+    return newMaterialUuid;
+  }
+
+  public assignMaterialToActiveTarget(materialUuid: string): {
+    ok: boolean;
+    message: string;
+  } {
+    const mat = this.materialManager.getThreeMaterial(materialUuid);
+    if (!mat) return { ok: false, message: 'Material not found.' };
+
+    // 1. Edit Mode: assign material to selected faces/vertices!
+    if (this.editModeManager.isActive()) {
+      const mesh = this.editModeManager.getActiveMesh();
+      const { assignedFaces, state } = this.editModeManager.assignMaterialToSelection(mat);
+      if (assignedFaces === 0) {
+        return {
+          ok: false,
+          message: 'Select one or more vertices or faces in Edit Mode before clicking Assign.',
+        };
+      }
+      const materials = this.materialManager.syncMeshReferences(this.assetRoot);
+      const store = useLabStore.getState();
+      store.setMaterials(materials);
+      store.setEditMode(state);
+      if (mesh) {
+        store.setSelectedMeshData(this.meshGeometryManager.getMeshDataInfo(mesh.uuid));
+      }
+      this.refreshSceneTree();
+      return {
+        ok: true,
+        message: `Assigned "${mat.name}" to ${assignedFaces} selected face${assignedFaces === 1 ? '' : 's'}`,
+      };
+    }
+
+    // 2. Object Mode: assign material to the selected mesh object!
+    const selectedUuid = useLabStore.getState().selectedObjectUuid;
+    const obj = this.selectionManager.getObjectByUuid(selectedUuid);
+    const mesh = obj && (obj as THREE.Mesh).isMesh ? (obj as THREE.Mesh) : null;
+    if (!mesh) {
+      return { ok: false, message: 'Select a mesh object in the Viewport or Outliner first.' };
+    }
+
+    const materials = this.materialManager.assignMaterialToMesh(mesh, materialUuid);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMeshData(this.meshGeometryManager.getMeshDataInfo(mesh.uuid));
+    this.refreshSceneTree();
+    return {
+      ok: true,
+      message: `Assigned "${mat.name}" to object "${mesh.name || 'Mesh'}"`,
+    };
+  }
+
   // --- Mesh Geometry & Normals Smoothing (Flat / Smooth / Auto Smooth) ---
   public setMeshNormalsShading(meshUuid: string, mode: MeshNormalsMode, angle?: number): void {
+    const wasEditingThis =
+      this.editModeManager.isActive() && this.editModeManager.getActiveMesh()?.uuid === meshUuid;
+    if (wasEditingThis) {
+      this.editModeManager.exit();
+    }
+
     const info = this.meshGeometryManager.setNormalsShading(meshUuid, mode, angle);
-    // Refresh selection outline geometry reference since mesh.geometry changed
-    if (useLabStore.getState().selectedObjectUuid === meshUuid) {
+
+    if (wasEditingThis) {
+      const mesh = this.meshGeometryManager.getMesh(meshUuid);
+      if (mesh) {
+        const editState = this.editModeManager.enter(mesh);
+        useLabStore.getState().setEditMode(editState);
+      }
+    } else if (useLabStore.getState().selectedObjectUuid === meshUuid) {
       this.selectionManager.selectByUuid(meshUuid);
     }
     useLabStore.getState().setSelectedMeshData(info);
   }
 
   public resetMeshGeometry(meshUuid: string): void {
+    if (this.editModeManager.isActive()) {
+      useLabStore.getState().setEditMode(this.editModeManager.exit());
+    }
     const info = this.meshGeometryManager.resetMeshGeometry(meshUuid);
+
     if (this.assetRoot) {
       const materials = this.materialManager.indexAsset(this.assetRoot);
       useLabStore.getState().setMaterials(materials);
@@ -554,6 +754,7 @@ export class PreviewEngine {
       }
 
       this.selectionManager.updateOverlayTransform();
+      this.editModeManager.syncTransform();
 
       // Render with helpers hidden if wireframe/solid override would tint grid awkwardly?
       // Better: temporarily disable overrideMaterial for helpers or keep crisp rendering
@@ -590,11 +791,16 @@ export class PreviewEngine {
     this.renderer.domElement.removeEventListener('pointerup', this.onCanvasPointerUpBound);
 
     this.animationManager.dispose();
+    this.editModeManager.dispose();
     this.meshGeometryManager.dispose();
     this.selectionManager.dispose();
     this.lightingManager.dispose();
     this.assetLoader.dispose();
     this.cameraRig.dispose();
+
+    if (this.editModeManager.isActive()) {
+      this.editModeManager.exit();
+    }
 
     if (this.assetRoot) {
       this.scene.remove(this.assetRoot);

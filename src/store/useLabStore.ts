@@ -3,6 +3,7 @@ import type {
   AnimationState,
   DiagnosticsRuntimeTelemetry,
   DiagnosticsStaticReport,
+  EditModeState,
   LightingState,
   MaterialInfo,
   MeshDataInfo,
@@ -19,6 +20,7 @@ export interface LabStoreState {
   selectedObjectUuid: string | null;
   selectedMaterialUuid: string | null;
   selectedMeshData: MeshDataInfo | null;
+  editMode: EditModeState;
   materials: MaterialInfo[];
   isComparingOriginal: boolean;
 
@@ -56,6 +58,7 @@ export interface LabStoreState {
     meshData?: MeshDataInfo | null,
   ) => void;
   setSelectedMeshData: (meshData: MeshDataInfo | null) => void;
+  setEditMode: (patch: Partial<EditModeState>) => void;
   setSelectedMaterialUuid: (materialUuid: string | null) => void;
   setComparingOriginal: (comparing: boolean) => void;
   setLighting: (patch: Partial<LightingState>) => void;
@@ -100,6 +103,19 @@ export const INITIAL_ANIMATION: AnimationState = {
   duration: 0,
 };
 
+export const INITIAL_EDIT_MODE: EditModeState = {
+  active: false,
+  meshUuid: null,
+  meshName: null,
+  selectionMode: 'vertex',
+  boxSelectActive: false,
+  totalVertices: 0,
+  totalFaces: 0,
+  selectedVertexCount: 0,
+  selectedFaceCount: 0,
+  assignableFaceCount: 0,
+};
+
 export const INITIAL_RUNTIME: DiagnosticsRuntimeTelemetry = {
   fps: 60,
   frameTimeMs: 16.6,
@@ -116,6 +132,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
   selectedObjectUuid: null,
   selectedMaterialUuid: null,
   selectedMeshData: null,
+  editMode: INITIAL_EDIT_MODE,
   materials: [],
   isComparingOriginal: false,
 
@@ -146,6 +163,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
       selectedObjectUuid,
       selectedMaterialUuid: selectedMaterialUuid ?? materials[0]?.uuid ?? null,
       selectedMeshData: null,
+      editMode: INITIAL_EDIT_MODE,
       isComparingOriginal: false,
       isLoading: false,
       loadError: null,
@@ -162,6 +180,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
         selectedMeshData !== undefined ? selectedMeshData : state.selectedMeshData,
     })),
   setSelectedMeshData: (selectedMeshData) => set({ selectedMeshData }),
+  setEditMode: (patch) => set((state) => ({ editMode: { ...state.editMode, ...patch } })),
   setSelectedMaterialUuid: (selectedMaterialUuid) => set({ selectedMaterialUuid }),
   setComparingOriginal: (isComparingOriginal) => set({ isComparingOriginal }),
   setLighting: (patch) => set((state) => ({ lighting: { ...state.lighting, ...patch } })),

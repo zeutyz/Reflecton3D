@@ -1,6 +1,14 @@
-import type { CameraViewPreset } from '@/types/lab';
+import type { CameraViewPreset, EditSelectionMode } from '@/types/lab';
 
 export interface HotkeyHandlers {
+  isEditModeActive: () => boolean;
+  onToggleEditMode: () => void;
+  onSetEditSelectionMode: (mode: EditSelectionMode) => void;
+  onToggleBoxSelect: () => void;
+  onEditSelectAll: () => void;
+  onEditDeselectAll: () => void;
+  onEditInvertSelection: () => void;
+  onEditSelectLinked: () => void;
   onFrameSelected: () => void;
   onFrameAll: () => void;
   onToggleProjection: () => void;
@@ -24,6 +32,13 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
     if (isEditableTarget(e.target)) return;
 
     const key = e.key.toLowerCase();
+    const editing = handlers.isEditModeActive();
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      handlers.onToggleEditMode();
+      return;
+    }
 
     if (e.code === 'Space') {
       e.preventDefault();
@@ -31,17 +46,59 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
       return;
     }
 
-    if (key === '1' || e.code === 'Numpad1') {
+    // Edit Mode specific Blender shortcuts
+    if (editing) {
+      if (key === '1' && e.code !== 'Numpad1') {
+        e.preventDefault();
+        handlers.onSetEditSelectionMode('vertex');
+        return;
+      }
+      if (key === '2' && e.code !== 'Numpad2') {
+        e.preventDefault();
+        handlers.onSetEditSelectionMode('face');
+        return;
+      }
+      if (key === 'b') {
+        e.preventDefault();
+        handlers.onToggleBoxSelect();
+        return;
+      }
+      if (key === 'a') {
+        e.preventDefault();
+        if (e.altKey) {
+          handlers.onEditDeselectAll();
+        } else {
+          handlers.onEditSelectAll();
+        }
+        return;
+      }
+      if (key === 'l') {
+        e.preventDefault();
+        handlers.onEditSelectLinked();
+        return;
+      }
+      if (key === 'i' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        handlers.onEditInvertSelection();
+        return;
+      }
+      if (e.key === 'Escape') {
+        handlers.onEditDeselectAll();
+        return;
+      }
+    }
+
+    if (e.code === 'Numpad1' || (!editing && key === '1')) {
       e.preventDefault();
       handlers.onSetViewPreset(e.ctrlKey || e.metaKey ? 'back' : 'front');
       return;
     }
-    if (key === '3' || e.code === 'Numpad3') {
+    if (e.code === 'Numpad3' || (!editing && key === '3')) {
       e.preventDefault();
       handlers.onSetViewPreset(e.ctrlKey || e.metaKey ? 'left' : 'right');
       return;
     }
-    if (key === '7' || e.code === 'Numpad7') {
+    if (e.code === 'Numpad7' || (!editing && key === '7')) {
       e.preventDefault();
       handlers.onSetViewPreset(e.ctrlKey || e.metaKey ? 'bottom' : 'top');
       return;

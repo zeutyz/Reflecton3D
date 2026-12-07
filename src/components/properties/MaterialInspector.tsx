@@ -1,4 +1,4 @@
-import { Copy, Download, Eye, RotateCcw, Sparkles } from 'lucide-react';
+import { Check, Copy, Download, Eye, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
 import type { MaterialEditableValues } from '@/types/lab';
@@ -9,6 +9,8 @@ import { cn } from '@/utils/cn';
 
 export interface MaterialInspectorProps {
   onSelectMaterial: (uuid: string) => void;
+  onCreateMaterial: () => void;
+  onAssignMaterial: (uuid: string) => void;
   onUpdateProperty: <K extends keyof MaterialEditableValues>(
     uuid: string,
     key: K,
@@ -25,6 +27,8 @@ export interface MaterialInspectorProps {
 
 export function MaterialInspector({
   onSelectMaterial,
+  onCreateMaterial,
+  onAssignMaterial,
   onUpdateProperty,
   onResetProperty,
   onResetMaterial,
@@ -36,6 +40,9 @@ export function MaterialInspector({
 }: MaterialInspectorProps) {
   const materials = useLabStore((s) => s.materials);
   const selectedMaterialUuid = useLabStore((s) => s.selectedMaterialUuid);
+  const selectedObjectUuid = useLabStore((s) => s.selectedObjectUuid);
+  const selectedMeshData = useLabStore((s) => s.selectedMeshData);
+  const editMode = useLabStore((s) => s.editMode);
   const isComparingOriginal = useLabStore((s) => s.isComparingOriginal);
 
   const activeMat =
@@ -77,20 +84,31 @@ export function MaterialInspector({
           </span>
         }
         rightSlot={
-          totalModifiedMaterials > 0 ? (
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => {
-                onResetAllMaterials();
-                toast.info('All materials restored to original GLB values');
-              }}
-              title="Reset all modified materials"
-              className="flex items-center gap-1 rounded-[2px] px-1.5 py-0.5 text-[10px] text-[#e0a629] hover:bg-white/10"
+              onClick={onCreateMaterial}
+              title="Create a new Physical Material slot"
+              className="flex items-center gap-0.5 rounded-[2px] border border-[#4a4a4a] bg-[#3a3a3a] px-1.5 py-0.5 text-[10px] font-medium text-[#e5e5e5] hover:border-[#6a95db] hover:bg-[#4772b3] hover:text-white"
             >
-              <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
-              Reset All ({totalModifiedMaterials})
+              <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+              New
             </button>
-          ) : null
+            {totalModifiedMaterials > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onResetAllMaterials();
+                  toast.info('All materials restored to original GLB values');
+                }}
+                title="Reset all modified materials"
+                className="flex items-center gap-1 rounded-[2px] px-1.5 py-0.5 text-[10px] text-[#e0a629] hover:bg-white/10"
+              >
+                <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
+                Reset ({totalModifiedMaterials})
+              </button>
+            )}
+          </div>
         }
       >
         <div className="bl-scroll max-h-[112px] space-y-0.5 overflow-y-auto rounded-[3px] border border-[#1d1d1d] bg-[#222222] p-1">
@@ -136,6 +154,40 @@ export function MaterialInspector({
               </button>
             );
           })}
+        </div>
+
+        {/* Blender Assign Button (Object Mode whole mesh OR Edit Mode selected vertices/faces) */}
+        <div className="mt-1.5">
+          <button
+            type="button"
+            disabled={
+              editMode.active
+                ? editMode.assignableFaceCount === 0
+                : !selectedObjectUuid || !selectedMeshData
+            }
+            onClick={() => onAssignMaterial(activeMat.uuid)}
+            className={cn(
+              'flex h-[24px] w-full items-center justify-center gap-1.5 rounded-[3px] border text-[11px] font-semibold transition-colors',
+              (editMode.active
+                ? editMode.assignableFaceCount === 0
+                : !selectedObjectUuid || !selectedMeshData)
+                ? 'cursor-not-allowed border-[#343434] bg-[#2a2a2a] text-[#666666]'
+                : editMode.active
+                  ? 'border-[#ff9c2a] bg-[#e87d0d]/25 text-[#ffd091] hover:bg-[#e87d0d]/40'
+                  : 'border-[#5a84c4] bg-[#4772b3]/85 text-white hover:bg-[#527fc4]',
+            )}
+          >
+            <Check className="h-3 w-3" aria-hidden="true" />
+            <span>
+              {editMode.active
+                ? editMode.assignableFaceCount > 0
+                  ? `Assign to ${editMode.assignableFaceCount} Selected Face${editMode.assignableFaceCount === 1 ? '' : 's'}`
+                  : 'Select Vertices / Faces to Assign'
+                : selectedMeshData
+                  ? `Assign to "${selectedMeshData.name}"`
+                  : 'Select a Mesh to Assign Material'}
+            </span>
+          </button>
         </div>
 
         {/* Active Material Summary + Compare Original Bar */}

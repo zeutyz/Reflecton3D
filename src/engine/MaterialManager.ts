@@ -88,6 +88,91 @@ export class MaterialManager {
     return this.getMaterialInfos();
   }
 
+  public getThreeMaterial(materialUuid: string): THREE.Material | null {
+    return this.tracked.get(materialUuid)?.material ?? null;
+  }
+
+  public createNewMaterial(name?: string): {
+    materials: MaterialInfo[];
+    newMaterialUuid: string;
+  } {
+    const index = this.tracked.size + 1;
+    const mat = new THREE.MeshPhysicalMaterial({
+      name: name?.trim() || `Material_${String(index).padStart(2, '0')}`,
+      color: new THREE.Color('#c8d0dc'),
+      metalness: 0.1,
+      roughness: 0.35,
+      ior: 1.5,
+      transmission: 0,
+      thickness: 0.5,
+      clearcoat: 0,
+      clearcoatRoughness: 0.1,
+    });
+
+    const snapshot = extractEditableValues(mat);
+    this.tracked.set(mat.uuid, {
+      material: mat,
+      originalMaterial: mat,
+      meshes: new Set(),
+      originalValues: { ...snapshot },
+      currentValues: { ...snapshot },
+      originalTransparent: mat.transparent,
+      originalDepthWrite: mat.depthWrite,
+      wasUpgradedToPhysical: false,
+    });
+
+    return { materials: this.getMaterialInfos(), newMaterialUuid: mat.uuid };
+  }
+
+  public assignMaterialToMesh(mesh: THREE.Mesh, materialUuid: string): MaterialInfo[] {
+    const entry = this.tracked.get(materialUuid);
+    if (!entry) return this.getMaterialInfos();
+
+    // Remove mesh from previous material entries
+    this.tracked.forEach((other) => {
+      other.meshes.delete(mesh);
+    });
+
+    // Clear multi-material groups when assigning a single material to the whole object in Object Mode
+    if (mesh.geometry && mesh.geometry.groups.length > 0) {
+      mesh.geometry.clearGroups();
+    }
+
+    mesh.material = entry.material;
+    entry.meshes.add(mesh);
+    return this.getMaterialInfos();
+  }
+
+  public syncMeshReferences(root: THREE.Object3D | null): MaterialInfo[] {
+    this.tracked.forEach((entry) => entry.meshes.clear());
+    if (root) {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          const existing = this.tracked.get(mat.uuid);
+          if (existing) {
+            existing.meshes.add(mesh);
+          } else {
+            const snapshot = extractEditableValues(mat);
+            this.tracked.set(mat.uuid, {
+              material: mat,
+              originalMaterial: mat,
+              meshes: new Set([mesh]),
+              originalValues: { ...snapshot },
+              currentValues: { ...snapshot },
+              originalTransparent: mat.transparent,
+              originalDepthWrite: mat.depthWrite,
+              wasUpgradedToPhysical: false,
+            });
+          }
+        }
+      });
+    }
+    return this.getMaterialInfos();
+  }
+
   public getMaterialInfos(): MaterialInfo[] {
     const result: MaterialInfo[] = [];
 

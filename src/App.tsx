@@ -9,6 +9,7 @@ import { ViewportCanvas } from '@/components/viewport/ViewportCanvas';
 import { ViewportToolbar } from '@/components/viewport/ViewportToolbar';
 import { ViewportStatsOverlay } from '@/components/viewport/ViewportStatsOverlay';
 import { NavigationGizmo } from '@/components/viewport/NavigationGizmo';
+import { BoxSelectOverlay } from '@/components/viewport/BoxSelectOverlay';
 import { OutlinerPanel } from '@/components/outliner/OutlinerPanel';
 import { PropertiesPanel } from '@/components/properties/PropertiesPanel';
 import { MaterialInspector } from '@/components/properties/MaterialInspector';
@@ -27,6 +28,17 @@ export function App() {
 
   const showRightDock = useLabStore((s) => s.showRightDock);
   const showTimelineDock = useLabStore((s) => s.showTimelineDock);
+  const boxSelectActive = useLabStore((s) => s.editMode.boxSelectActive);
+
+  const handleToggleEditMode = useCallback(() => {
+    const res = engineRef.current?.toggleEditMode();
+    if (!res) return;
+    if (!res.ok && res.message) {
+      toast.warning(res.message);
+    } else if (res.active) {
+      toast.info('Edit Mode: Click/Shift+Click verts or faces, press B for Box Select, then Assign material');
+    }
+  }, []);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -37,6 +49,18 @@ export function App() {
     setEngineReady(true);
 
     const detachHotkeys = attachBlenderHotkeys({
+      isEditModeActive: () => useLabStore.getState().editMode.active,
+      onToggleEditMode: () => {
+        const res = engine.toggleEditMode();
+        if (!res.ok && res.message) toast.warning(res.message);
+      },
+      onSetEditSelectionMode: (mode) => engine.setEditSelectionMode(mode),
+      onToggleBoxSelect: () =>
+        engine.setBoxSelectActive(!useLabStore.getState().editMode.boxSelectActive),
+      onEditSelectAll: () => engine.editSelectAllToggle(),
+      onEditDeselectAll: () => engine.editDeselectAll(),
+      onEditInvertSelection: () => engine.editInvertSelection(),
+      onEditSelectLinked: () => engine.editSelectLinked(),
       onFrameSelected: () => engine.frameSelected(),
       onFrameAll: () => engine.frameAll(),
       onToggleProjection: () => engine.toggleProjection(),
@@ -197,6 +221,16 @@ export function App() {
           onDropEnvironmentFile={handleLoadEnvironment}
         >
           <ViewportToolbar
+            onToggleEditMode={handleToggleEditMode}
+            onSetEditSelectionMode={(mode) => engineRef.current?.setEditSelectionMode(mode)}
+            onToggleBoxSelect={() =>
+              engineRef.current?.setBoxSelectActive(
+                !useLabStore.getState().editMode.boxSelectActive,
+              )
+            }
+            onEditSelectLinked={() => engineRef.current?.editSelectLinked()}
+            onEditSelectAll={() => engineRef.current?.editSelectAllToggle()}
+            onEditInvertSelection={() => engineRef.current?.editInvertSelection()}
             onSetShading={(mode) => engineRef.current?.setShadingMode(mode)}
             onToggleGrid={() =>
               engineRef.current?.setShowGrid(!useLabStore.getState().viewport.showGrid)
@@ -216,6 +250,12 @@ export function App() {
           />
 
           <ViewportStatsOverlay />
+
+          <BoxSelectOverlay
+            active={boxSelectActive}
+            onComplete={(rect, additive) => engineRef.current?.performBoxSelect(rect, additive)}
+            onCancel={() => engineRef.current?.setBoxSelectActive(false)}
+          />
 
           {/* Interactive Blender 3D Axis Navigation Gizmo */}
           <div className="pointer-events-none absolute top-10 right-3 z-10">
@@ -239,6 +279,16 @@ export function App() {
           materialContent={
             <MaterialInspector
               onSelectMaterial={(uuid) => engineRef.current?.selectMaterial(uuid)}
+              onCreateMaterial={() => {
+                engineRef.current?.createNewMaterial();
+                toast.success('Created new Physical Material slot');
+              }}
+              onAssignMaterial={(uuid) => {
+                const res = engineRef.current?.assignMaterialToActiveTarget(uuid);
+                if (!res) return;
+                if (res.ok) toast.success(res.message);
+                else toast.warning(res.message);
+              }}
               onUpdateProperty={(uuid, key, val) =>
                 engineRef.current?.updateMaterialProperty(uuid, key, val)
               }

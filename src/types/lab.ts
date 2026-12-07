@@ -27,6 +27,23 @@ export type LoopMode = 'repeat' | 'once' | 'pingpong';
 
 export type PropertiesTabId = 'material' | 'mesh' | 'world' | 'camera' | 'diagnostics';
 
+export type InteractionMode = 'object' | 'edit';
+
+export type EditSelectionMode = 'vertex' | 'face';
+
+export interface EditModeState {
+  active: boolean;
+  meshUuid: string | null;
+  meshName: string | null;
+  selectionMode: EditSelectionMode;
+  boxSelectActive: boolean;
+  totalVertices: number;
+  totalFaces: number;
+  selectedVertexCount: number;
+  selectedFaceCount: number;
+  assignableFaceCount: number;
+}
+
 export type MeshNormalsMode = 'original' | 'flat' | 'smooth' | 'auto-smooth';
 
 export interface MeshDataInfo {

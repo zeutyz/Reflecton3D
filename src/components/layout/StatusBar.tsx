@@ -3,29 +3,39 @@ import { formatBytes, formatCount } from '@/utils/formatters';
 
 export function StatusBar() {
   const navigationMode = useLabStore((s) => s.viewport.navigationMode);
+  const editMode = useLabStore((s) => s.editMode);
   const diagnosticsStatic = useLabStore((s) => s.diagnosticsStatic);
   const runtime = useLabStore((s) => s.diagnosticsRuntime);
   const isComparingOriginal = useLabStore((s) => s.isComparingOriginal);
 
-  const hints =
-    navigationMode === 'blender'
+  const hints = editMode.active
+    ? [
+        ['Tab', 'Exit Edit Mode'],
+        ['1/2', 'Vert / Face'],
+        ['LMB / Shift+LMB', 'Pick'],
+        ['B', 'Box Select'],
+        ['L', 'Linked'],
+        ['A', 'All'],
+        ['Ctrl+I', 'Invert'],
+      ]
+    : navigationMode === 'blender'
       ? [
+          ['Tab', 'Edit Mode'],
           ['LMB', 'Select'],
           ['MMB / Alt+LMB', 'Orbit'],
           ['Shift+MMB', 'Pan'],
           ['Scroll', 'Zoom'],
           ['F', 'Frame'],
           ['1/3/7', 'Views'],
-          ['5', 'Ortho'],
           ['Space', 'Play'],
         ]
       : [
+          ['Tab', 'Edit Mode'],
           ['LMB', 'Orbit / Click Select'],
           ['RMB', 'Pan'],
           ['Scroll', 'Zoom'],
           ['F', 'Frame'],
           ['1/3/7', 'Views'],
-          ['5', 'Ortho'],
           ['Space', 'Play'],
         ];
 
