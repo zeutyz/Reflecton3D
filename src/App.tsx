@@ -29,6 +29,7 @@ export function App() {
   const showRightDock = useLabStore((s) => s.showRightDock);
   const showTimelineDock = useLabStore((s) => s.showTimelineDock);
   const boxSelectActive = useLabStore((s) => s.editMode.boxSelectActive);
+  const renderTier = useLabStore((s) => s.renderQuality.tier);
 
   const handleToggleEditMode = useCallback(() => {
     const res = engineRef.current?.toggleEditMode();
@@ -247,6 +248,35 @@ export function App() {
             onFrameSelected={() => engineRef.current?.frameSelected()}
             onFrameAll={() => engineRef.current?.frameAll()}
             onToggleFullscreen={handleToggleFullscreen}
+            extraRightSlot={
+              <select
+                aria-label="Website Render Target Tier"
+                title="Simulate production render quality tier"
+                value={renderTier}
+                onChange={(e) => {
+                  const tier = e.target.value as 'studio-ultra' | 'standard-web' | 'basic-web';
+                  engineRef.current?.setRenderTier(tier);
+                  toast.info(
+                    tier === 'studio-ultra'
+                      ? 'Studio Ultra: High-Res Transmission + Bloom + Contact Shadow'
+                      : tier === 'standard-web'
+                        ? 'Standard Web: Direct PBR Renderer (No Bloom)'
+                        : 'Basic / Baked Tier: Minimal WebGL budget (Verify Pre-Baked textures)',
+                  );
+                }}
+                className="hidden h-[22px] rounded-[3px] border border-[#464646] bg-[#242424] px-1.5 text-[10px] font-medium text-[#b8d0f5] outline-none hover:border-[#6a95db] md:inline-block"
+              >
+                <option value="studio-ultra" className="bg-[#282828]">
+                  Tier: Studio Ultra
+                </option>
+                <option value="standard-web" className="bg-[#282828]">
+                  Tier: Standard Web
+                </option>
+                <option value="basic-web" className="bg-[#282828]">
+                  Tier: Basic / Baked
+                </option>
+              </select>
+            }
           />
 
           <ViewportStatsOverlay />
@@ -325,6 +355,8 @@ export function App() {
             <LightingInspector
               onSelectPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
               onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
+              onSetRenderTier={(tier) => engineRef.current?.setRenderTier(tier)}
+              onUpdateRenderQuality={(patch) => engineRef.current?.updateRenderQuality(patch)}
               onUploadEnvironment={handleLoadEnvironment}
               onClearCustomEnvironment={() => engineRef.current?.clearCustomEnvironment()}
             />

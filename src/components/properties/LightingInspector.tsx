@@ -3,7 +3,13 @@ import { Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
 import { LIGHTING_PRESETS } from '@/engine/LightingManager';
-import type { BackgroundMode, LightingPresetId, ToneMappingMode } from '@/types/lab';
+import type {
+  BackgroundMode,
+  LightingPresetId,
+  RenderQualityState,
+  RenderTier,
+  ToneMappingMode,
+} from '@/types/lab';
 import { CollapsibleSection } from '@/components/blender/CollapsibleSection';
 import { PropertyScrubber } from '@/components/blender/PropertyScrubber';
 import { ColorSwatchPicker } from '@/components/blender/ColorSwatchPicker';
@@ -12,6 +18,8 @@ import { cn } from '@/utils/cn';
 export interface LightingInspectorProps {
   onSelectPreset: (preset: LightingPresetId) => void;
   onUpdateLighting: (patch: Partial<ReturnType<typeof useLabStore.getState>['lighting']>) => void;
+  onSetRenderTier: (tier: RenderTier) => void;
+  onUpdateRenderQuality: (patch: Partial<RenderQualityState>) => void;
   onUploadEnvironment: (file: File) => Promise<void>;
   onClearCustomEnvironment: () => void;
 }
@@ -42,10 +50,13 @@ const BACKGROUND_MODES: { value: BackgroundMode; label: string }[] = [
 export function LightingInspector({
   onSelectPreset,
   onUpdateLighting,
+  onSetRenderTier,
+  onUpdateRenderQuality,
   onUploadEnvironment,
   onClearCustomEnvironment,
 }: LightingInspectorProps) {
   const lighting = useLabStore((s) => s.lighting);
+  const renderQuality = useLabStore((s) => s.renderQuality);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -242,6 +253,111 @@ export function LightingInspector({
               onChange={(backgroundColor) => onUpdateLighting({ backgroundColor })}
             />
           )}
+        </div>
+      </CollapsibleSection>
+
+      {/* Studio Ultra Render Quality, Bloom & Web Target Tier Simulator */}
+      <CollapsibleSection title="Render Quality & Web Target" defaultOpen>
+        <div className="space-y-2">
+          <div
+            role="group"
+            aria-label="Website Render Tier"
+            className="grid grid-cols-3 overflow-hidden rounded-[3px] border border-[#1d1d1d] bg-[#242424] p-0.5"
+          >
+            {(
+              [
+                ['studio-ultra', 'Studio Ultra'],
+                ['standard-web', 'Standard Web'],
+                ['basic-web', 'Basic / Baked'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={renderQuality.tier === id}
+                onClick={() => onSetRenderTier(id)}
+                className={cn(
+                  'h-[22px] rounded-[2px] text-[10px] font-medium transition-colors',
+                  renderQuality.tier === id
+                    ? 'bg-[#4772b3] text-white'
+                    : 'text-[#bdbdbd] hover:bg-white/[0.06] hover:text-white',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#3d3d3d] bg-[#333333] px-2 py-1 text-[11px] text-[#dcdcdc]">
+            <span>Studio Ground Contact Shadow</span>
+            <input
+              type="checkbox"
+              checked={renderQuality.contactShadow}
+              disabled={renderQuality.tier === 'basic-web'}
+              onChange={(e) => onUpdateRenderQuality({ contactShadow: e.target.checked })}
+              className="h-3.5 w-3.5 accent-[#4772b3]"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#3d3d3d] bg-[#333333] px-2 py-1 text-[11px] text-[#dcdcdc]">
+            <span>Unreal Bloom (Glass & Emissive)</span>
+            <input
+              type="checkbox"
+              checked={renderQuality.bloomEnabled}
+              disabled={renderQuality.tier !== 'studio-ultra'}
+              onChange={(e) => onUpdateRenderQuality({ bloomEnabled: e.target.checked })}
+              className="h-3.5 w-3.5 accent-[#4772b3]"
+            />
+          </label>
+
+          {renderQuality.bloomEnabled && renderQuality.tier === 'studio-ultra' && (
+            <div className="space-y-1.5">
+              <PropertyScrubber
+                label="Bloom Strength"
+                value={renderQuality.bloomStrength}
+                min={0}
+                max={1.5}
+                step={0.02}
+                precision={2}
+                defaultValue={0.28}
+                onChange={(bloomStrength) => onUpdateRenderQuality({ bloomStrength })}
+              />
+              <PropertyScrubber
+                label="Bloom Threshold"
+                value={renderQuality.bloomThreshold}
+                min={0.2}
+                max={2.0}
+                step={0.02}
+                precision={2}
+                defaultValue={0.92}
+                onChange={(bloomThreshold) => onUpdateRenderQuality({ bloomThreshold })}
+              />
+              <PropertyScrubber
+                label="Bloom Radius"
+                value={renderQuality.bloomRadius}
+                min={0}
+                max={1.2}
+                step={0.02}
+                precision={2}
+                defaultValue={0.45}
+                onChange={(bloomRadius) => onUpdateRenderQuality({ bloomRadius })}
+              />
+            </div>
+          )}
+
+          <PropertyScrubber
+            label="Transmission Res"
+            value={renderQuality.transmissionResolutionScale}
+            min={0.25}
+            max={1.0}
+            step={0.25}
+            precision={2}
+            unit="x"
+            defaultValue={1.0}
+            onChange={(transmissionResolutionScale) =>
+              onUpdateRenderQuality({ transmissionResolutionScale })
+            }
+          />
         </div>
       </CollapsibleSection>
     </div>

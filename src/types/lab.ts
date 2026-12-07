@@ -15,6 +15,18 @@ export type ToneMappingMode =
 
 export type BackgroundMode = 'environment' | 'solid' | 'transparent';
 
+export type RenderTier = 'studio-ultra' | 'standard-web' | 'basic-web';
+
+export interface RenderQualityState {
+  tier: RenderTier;
+  bloomEnabled: boolean;
+  bloomStrength: number; // 0..1.5
+  bloomThreshold: number; // 0.2..2.0
+  bloomRadius: number; // 0..1.2
+  contactShadow: boolean;
+  transmissionResolutionScale: number; // 0.25..1.0
+}
+
 export type ShadingMode = 'rendered' | 'solid' | 'wireframe';
 
 export type NavigationMode = 'blender' | 'orbit';

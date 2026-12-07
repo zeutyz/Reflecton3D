@@ -8,6 +8,7 @@ import type {
   MaterialInfo,
   MeshDataInfo,
   PropertiesTabId,
+  RenderQualityState,
   SceneNodeInfo,
   ViewportSettings,
 } from '@/types/lab';
@@ -26,6 +27,7 @@ export interface LabStoreState {
 
   // Lighting & environment
   lighting: LightingState;
+  renderQuality: RenderQualityState;
 
   // Viewport
   viewport: ViewportSettings;
@@ -62,6 +64,7 @@ export interface LabStoreState {
   setSelectedMaterialUuid: (materialUuid: string | null) => void;
   setComparingOriginal: (comparing: boolean) => void;
   setLighting: (patch: Partial<LightingState>) => void;
+  setRenderQuality: (patch: Partial<RenderQualityState>) => void;
   setViewport: (patch: Partial<ViewportSettings>) => void;
   setActivePropertiesTab: (tab: PropertiesTabId) => void;
   setShowRightDock: (show: boolean) => void;
@@ -80,6 +83,16 @@ export const INITIAL_LIGHTING: LightingState = {
   envRotation: 0,
   backgroundMode: 'environment',
   backgroundColor: '#1d1d1d',
+};
+
+export const INITIAL_RENDER_QUALITY: RenderQualityState = {
+  tier: 'studio-ultra',
+  bloomEnabled: true,
+  bloomStrength: 0.28,
+  bloomThreshold: 0.92,
+  bloomRadius: 0.45,
+  contactShadow: true,
+  transmissionResolutionScale: 1.0,
 };
 
 export const INITIAL_VIEWPORT: ViewportSettings = {
@@ -137,6 +150,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
   isComparingOriginal: false,
 
   lighting: INITIAL_LIGHTING,
+  renderQuality: INITIAL_RENDER_QUALITY,
   viewport: INITIAL_VIEWPORT,
   activePropertiesTab: 'material',
   showRightDock: true,
@@ -184,6 +198,8 @@ export const useLabStore = create<LabStoreState>((set) => ({
   setSelectedMaterialUuid: (selectedMaterialUuid) => set({ selectedMaterialUuid }),
   setComparingOriginal: (isComparingOriginal) => set({ isComparingOriginal }),
   setLighting: (patch) => set((state) => ({ lighting: { ...state.lighting, ...patch } })),
+  setRenderQuality: (patch) =>
+    set((state) => ({ renderQuality: { ...state.renderQuality, ...patch } })),
   setViewport: (patch) => set((state) => ({ viewport: { ...state.viewport, ...patch } })),
   setActivePropertiesTab: (activePropertiesTab) => set({ activePropertiesTab }),
   setShowRightDock: (showRightDock) => set({ showRightDock }),

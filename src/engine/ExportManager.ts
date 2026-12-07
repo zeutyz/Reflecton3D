@@ -4,6 +4,7 @@ import type {
   CameraSnapshot,
   LightingState,
   MaterialDiffEntry,
+  RenderQualityState,
   WebsiteExportConfig,
 } from '@/types/lab';
 
@@ -76,7 +77,10 @@ export class ExportManager {
     };
   }
 
-  public generateThreeJsSnippet(config: WebsiteExportConfig): string {
+  public generateThreeJsSnippet(
+    config: WebsiteExportConfig,
+    renderQuality?: RenderQualityState,
+  ): string {
     const tmMap: Record<string, string> = {
       ACESFilmic: 'THREE.ACESFilmicToneMapping',
       AgX: 'THREE.AgXToneMapping',
@@ -90,14 +94,20 @@ export class ExportManager {
     const [tx, ty, tz] = config.camera.target;
     const radExpr = `THREE.MathUtils.degToRad(${config.lighting.envRotation})`;
 
+    const bloomSection =
+      renderQuality && renderQuality.tier === 'studio-ultra' && renderQuality.bloomEnabled
+        ? `\n// Studio Ultra Post-Processing (EffectComposer + UnrealBloomPass + OutputPass)\nrenderer.transmissionResolutionScale = ${renderQuality.transmissionResolutionScale};\nconst bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), ${renderQuality.bloomStrength}, ${renderQuality.bloomRadius}, ${renderQuality.bloomThreshold});\ncomposer.addPass(new RenderPass(scene, camera));\ncomposer.addPass(bloomPass);\ncomposer.addPass(new OutputPass());\n`
+        : `\nrenderer.transmissionResolutionScale = ${renderQuality?.transmissionResolutionScale ?? 1.0};\n`;
+
     return `// Three.js Preview Lab — Website Parity Configuration
 // Asset: ${config.asset}
 // Preset: ${config.lighting.preset}${config.lighting.customEnvName ? ` (Custom IBL: ${config.lighting.customEnvName})` : ''}
+// Target Tier: ${renderQuality?.tier ?? 'studio-ultra'}
 
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = ${tmMap[config.renderer.toneMapping] ?? 'THREE.ACESFilmicToneMapping'};
 renderer.toneMappingExposure = ${config.renderer.toneMappingExposure};
-
+${bloomSection}
 scene.environmentIntensity = ${config.lighting.environmentIntensity};
 scene.environmentRotation.set(0, ${radExpr}, 0);
 ${

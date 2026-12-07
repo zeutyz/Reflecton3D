@@ -8,9 +8,10 @@ import { MaterialManager } from './MaterialManager';
 import { MeshGeometryManager } from './MeshGeometryManager';
 import { EditModeManager, type ScreenBoxRect } from './EditModeManager';
 import { AnimationManager } from './AnimationManager';
+import { RenderPipeline } from './RenderPipeline';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
 import { ExportManager } from './ExportManager';
-import { useLabStore, INITIAL_LIGHTING } from '@/store/useLabStore';
+import { useLabStore, INITIAL_LIGHTING, INITIAL_RENDER_QUALITY } from '@/store/useLabStore';
 import type {
   CameraProjection,
   CameraViewPreset,
@@ -22,6 +23,8 @@ import type {
   MaterialEditableValues,
   MeshNormalsMode,
   NavigationMode,
+  RenderQualityState,
+  RenderTier,
   ShadingMode,
   WebsiteExportConfig,
 } from '@/types/lab';
@@ -39,6 +42,7 @@ export class PreviewEngine {
   private readonly meshGeometryManager: MeshGeometryManager;
   private readonly editModeManager: EditModeManager;
   private readonly animationManager: AnimationManager;
+  private readonly renderPipeline: RenderPipeline;
   private readonly telemetryTracker = new RuntimeTelemetryTracker();
   private readonly exportManager = new ExportManager();
 
@@ -102,6 +106,14 @@ export class PreviewEngine {
     this.meshGeometryManager = new MeshGeometryManager();
     this.editModeManager = new EditModeManager(this.scene);
     this.animationManager = new AnimationManager();
+    this.renderPipeline = new RenderPipeline(
+      this.renderer,
+      this.scene,
+      this.cameraRig.activeCamera,
+      width,
+      height,
+      INITIAL_RENDER_QUALITY,
+    );
 
     this.animationManager.setOnFinished(() => {
       useLabStore.getState().setAnimation(this.animationManager.getState());
@@ -180,6 +192,7 @@ export class PreviewEngine {
       const h = Math.max(Math.floor(entry.contentRect.height), 1);
       this.renderer.setSize(w, h, false);
       this.cameraRig.resize(w, h);
+      this.renderPipeline.resize(w, h);
     });
     this.resizeObserver.observe(container);
 
@@ -244,10 +257,11 @@ export class PreviewEngine {
     );
     const diagnosticsStatic = collectStaticDiagnostics(root, animations, metadata);
 
-    // Frame the full asset cleanly
+    // Frame the full asset cleanly & scale studio contact shadow
     root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(root);
     this.cameraRig.frameBox(box, true);
+    this.renderPipeline.fitShadowToAsset(box);
 
     useLabStore.getState().setSceneSnapshot({
       sceneTree,
@@ -362,6 +376,23 @@ export class PreviewEngine {
   public clearCustomEnvironment(): void {
     const next = this.lightingManager.clearCustomEnvironment();
     useLabStore.getState().setLighting(next);
+  }
+
+  // --- Studio Ultra Render Pipeline & Web Target Tier Simulator ---
+  public setRenderTier(tier: RenderTier): void {
+    const next = this.renderPipeline.setTier(tier);
+    // Basic web tier simulates reduced IBL environment intensity without mutating user lighting slider
+    if (tier === 'basic-web') {
+      this.scene.environmentIntensity = Math.min(0.4, this.lightingManager.getState().environmentIntensity * 0.4);
+    } else {
+      this.scene.environmentIntensity = this.lightingManager.getState().environmentIntensity;
+    }
+    useLabStore.getState().setRenderQuality(next);
+  }
+
+  public updateRenderQuality(patch: Partial<RenderQualityState>): void {
+    const next = this.renderPipeline.updateSettings(patch);
+    useLabStore.getState().setRenderQuality(next);
   }
 
   // --- Selection & Outliner Actions ---
@@ -744,7 +775,10 @@ export class PreviewEngine {
   }
 
   public getWebsiteThreeJsSnippet(): string {
-    return this.exportManager.generateThreeJsSnippet(this.getWebsiteExportConfig());
+    return this.exportManager.generateThreeJsSnippet(
+      this.getWebsiteExportConfig(),
+      this.renderPipeline.getState(),
+    );
   }
 
   public downloadWebsiteConfigJson(): string {
@@ -776,15 +810,15 @@ export class PreviewEngine {
       this.selectionManager.updateOverlayTransform();
       this.editModeManager.syncTransform();
 
-      // Render with helpers hidden if wireframe/solid override would tint grid awkwardly?
-      // Better: temporarily disable overrideMaterial for helpers or keep crisp rendering
+      // Render using Studio Ultra EffectComposer or direct WebGLRenderer
       if (this.scene.overrideMaterial) {
         const prevHelpers = this.helpersGroup.visible;
         this.helpersGroup.visible = false;
         this.renderer.render(this.scene, this.cameraRig.activeCamera);
         this.helpersGroup.visible = prevHelpers;
       } else {
-        this.renderer.render(this.scene, this.cameraRig.activeCamera);
+        const allowPost = this.lightingManager.getState().backgroundMode !== 'transparent';
+        this.renderPipeline.render(this.cameraRig.activeCamera, allowPost);
       }
 
       // Sync 3D Navigation Gizmo directly without React state churn
@@ -811,6 +845,7 @@ export class PreviewEngine {
     this.renderer.domElement.removeEventListener('pointerup', this.onCanvasPointerUpBound);
 
     this.animationManager.dispose();
+    this.renderPipeline.dispose();
     this.editModeManager.dispose();
     this.meshGeometryManager.dispose();
     this.selectionManager.dispose();
