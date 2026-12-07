@@ -9,6 +9,7 @@ import { MeshGeometryManager } from './MeshGeometryManager';
 import { EditModeManager, type ScreenBoxRect } from './EditModeManager';
 import { AnimationManager } from './AnimationManager';
 import { RenderPipeline } from './RenderPipeline';
+import { SceneBounceProbe } from './SceneBounceProbe';
 import { TextureBaker } from './TextureBaker';
 import {
   SceneBuilderManager,
@@ -58,6 +59,7 @@ export class PreviewEngine {
   private readonly editModeManager: EditModeManager;
   private readonly animationManager: AnimationManager;
   private readonly renderPipeline: RenderPipeline;
+  private readonly bounceProbe: SceneBounceProbe;
   private readonly sceneBuilder: SceneBuilderManager;
   private readonly transformController: TransformController;
   private readonly textureBaker = new TextureBaker();
@@ -132,6 +134,7 @@ export class PreviewEngine {
       height,
       INITIAL_RENDER_QUALITY,
     );
+    this.bounceProbe = new SceneBounceProbe(this.renderer, this.scene, 256);
     this.sceneBuilder = new SceneBuilderManager(this.scene);
     this.selectionManager.setExtraRoots([
       this.sceneBuilder.userLightsGroup,
@@ -488,8 +491,51 @@ export class PreviewEngine {
   }
 
   public updateRenderQuality(patch: Partial<RenderQualityState>): void {
+    const prev = this.renderPipeline.getState();
     const next = this.renderPipeline.updateSettings(patch);
     useLabStore.getState().setRenderQuality(next);
+
+    if (patch.bounceProbeEnabled !== undefined && patch.bounceProbeEnabled !== prev.bounceProbeEnabled) {
+      if (patch.bounceProbeEnabled) {
+        void this.refreshBounceProbe();
+      } else {
+        this.bounceProbe.disable();
+        this.lightingManager.setExternalEnvironmentOverride(null);
+      }
+    } else if (patch.bounceIntensity !== undefined && next.bounceProbeEnabled) {
+      this.bounceProbe.setIntensity(patch.bounceIntensity);
+    }
+  }
+
+  public rebakeContactShadow(): void {
+    this.renderPipeline.rebakeContactShadow();
+  }
+
+  public async refreshBounceProbe(): Promise<void> {
+    const rq = this.renderPipeline.getState();
+    if (!rq.bounceProbeEnabled) return;
+
+    const center = new THREE.Vector3(0, 0.9, 0);
+    if (this.assetRoot) {
+      const box = new THREE.Box3().setFromObject(this.assetRoot);
+      if (!box.isEmpty()) {
+        box.getCenter(center);
+      }
+    }
+
+    const envTex = await this.bounceProbe.capture({
+      center,
+      excludeObjects: [
+        this.assetRoot,
+        this.helpersGroup,
+        this.sceneBuilder.getHelpersGroup(),
+        this.transformController.getHelperRoot(),
+        this.renderPipeline.contactShadows.group,
+      ],
+      lights: this.sceneBuilder.getLightInfos(),
+      intensity: rq.bounceIntensity,
+    });
+    this.lightingManager.setExternalEnvironmentOverride(envTex);
   }
 
   // --- Selection & Outliner Actions ---
@@ -1208,6 +1254,7 @@ export class PreviewEngine {
     this.animationManager.dispose();
     this.transformController.dispose();
     this.sceneBuilder.dispose();
+    this.bounceProbe.dispose();
     this.renderPipeline.dispose();
     this.editModeManager.dispose();
     this.meshGeometryManager.dispose();

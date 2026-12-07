@@ -52,6 +52,10 @@ export class TransformController {
     });
   }
 
+  public getHelperRoot(): THREE.Object3D {
+    return this.helperRoot;
+  }
+
   public setOnChange(cb: (obj: THREE.Object3D) => void): void {
     this.onChangeCallback = cb;
   }

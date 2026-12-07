@@ -624,6 +624,10 @@ export class SceneBuilderManager {
     });
   }
 
+  public getHelpersGroup(): THREE.Group {
+    return this.helpersGroup;
+  }
+
   public getLightInfos(): SceneLightInfo[] {
     return Array.from(this.lights.values()).map((rec) => this.toLightInfo(rec));
   }

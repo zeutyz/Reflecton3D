@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ContactShadowManager } from './ContactShadowManager';
@@ -14,11 +15,15 @@ export class RenderPipeline {
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
   private readonly renderTarget: THREE.WebGLRenderTarget;
+  private gtaoPass: GTAOPass | null = null;
 
   public readonly contactShadows: ContactShadowManager;
 
   private state: RenderQualityState;
   private hasAsset = false;
+  private width: number;
+  private height: number;
+  private lastCamera: THREE.Camera;
   private lastAssetRoot: THREE.Object3D | null = null;
   private lastAssetBox: THREE.Box3 | null = null;
 
@@ -32,24 +37,25 @@ export class RenderPipeline {
   ) {
     this.renderer = renderer;
     this.scene = scene;
+    this.lastCamera = initialCamera;
     this.state = { ...initialState };
 
-    const safeW = Math.max(width, 1);
-    const safeH = Math.max(height, 1);
+    this.width = Math.max(width, 1);
+    this.height = Math.max(height, 1);
 
     // Use samples: 0 to avoid WebGL2 MSAA blit + transmissionRenderTarget driver flicker on Linux/Chromium
-    this.renderTarget = new THREE.WebGLRenderTarget(safeW, safeH, {
+    this.renderTarget = new THREE.WebGLRenderTarget(this.width, this.height, {
       type: THREE.HalfFloatType,
       samples: 0,
     });
 
     this.composer = new EffectComposer(renderer, this.renderTarget);
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.composer.setSize(safeW, safeH);
+    this.composer.setSize(this.width, this.height);
 
     this.renderPass = new RenderPass(scene, initialCamera);
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(safeW, safeH),
+      new THREE.Vector2(this.width, this.height),
       this.state.bloomStrength,
       this.state.bloomRadius,
       this.state.bloomThreshold,
@@ -65,6 +71,31 @@ export class RenderPipeline {
     this.scene.add(this.contactShadows.group);
 
     this.applyState();
+  }
+
+  private ensureGtaoPass(): GTAOPass {
+    if (this.gtaoPass) return this.gtaoPass;
+
+    const pass = new GTAOPass(this.scene, this.lastCamera, this.width, this.height);
+    pass.output = GTAOPass.OUTPUT.Default;
+    pass.updateGtaoMaterial({
+      radius: this.state.gtaoRadius,
+      distanceExponent: 1.5,
+      thickness: 1.0,
+      scale: 1.0,
+      samples: 12,
+      distanceFallOff: 1.0,
+    });
+    pass.blendIntensity = this.state.gtaoIntensity;
+    if (this.lastAssetBox && !this.lastAssetBox.isEmpty()) {
+      const padded = this.lastAssetBox.clone().expandByScalar(1.5);
+      pass.setSceneClipBox(padded);
+    }
+
+    // Insert GTAOPass right after RenderPass (index 1), before Bloom & OutputPass
+    this.composer.insertPass(pass, 1);
+    this.gtaoPass = pass;
+    return pass;
   }
 
   public getState(): RenderQualityState {
@@ -109,6 +140,11 @@ export class RenderPipeline {
     if (!hasAsset) {
       this.lastAssetRoot = null;
       this.lastAssetBox = null;
+      if (this.gtaoPass) {
+        this.gtaoPass.setSceneClipBox(
+          new THREE.Box3(new THREE.Vector3(-12, -2, -12), new THREE.Vector3(12, 12, 12)),
+        );
+      }
     }
     this.applyState();
   }
@@ -138,6 +174,10 @@ export class RenderPipeline {
       this.lastAssetRoot = targetRoot;
     }
 
+    if (this.gtaoPass) {
+      this.gtaoPass.setSceneClipBox(box.clone().expandByScalar(1.5));
+    }
+
     this.contactShadows.updateOptions({
       enabled: this.state.contactShadow,
       opacity: this.state.contactShadowOpacity,
@@ -160,21 +200,28 @@ export class RenderPipeline {
   }
 
   public resize(width: number, height: number): void {
-    const safeW = Math.max(width, 1);
-    const safeH = Math.max(height, 1);
+    this.width = Math.max(width, 1);
+    this.height = Math.max(height, 1);
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.composer.setSize(safeW, safeH);
-    this.bloomPass.resolution.set(safeW, safeH);
+    this.composer.setSize(this.width, this.height);
+    this.bloomPass.resolution.set(this.width, this.height);
+    if (this.gtaoPass) {
+      this.gtaoPass.setSize(this.width, this.height);
+    }
   }
 
   public render(camera: THREE.Camera, allowPostProcessing: boolean): void {
+    this.lastCamera = camera;
     const useComposer =
       allowPostProcessing &&
       this.state.tier === 'studio-ultra' &&
-      this.state.bloomEnabled;
+      (this.state.bloomEnabled || this.state.gtaoEnabled);
 
     if (useComposer) {
       this.renderPass.camera = camera;
+      if (this.gtaoPass && this.gtaoPass.enabled) {
+        this.gtaoPass.camera = camera;
+      }
       this.composer.render();
     } else {
       this.renderer.render(this.scene, camera);
@@ -185,6 +232,18 @@ export class RenderPipeline {
     this.renderer.transmissionResolutionScale = this.state.transmissionResolutionScale;
     if (this.state.tier === 'basic-web') {
       this.renderer.shadowMap.enabled = false;
+    }
+
+    const gtaoActive = this.state.gtaoEnabled && this.state.tier === 'studio-ultra';
+    if (gtaoActive) {
+      const pass = this.ensureGtaoPass();
+      pass.enabled = true;
+      pass.blendIntensity = this.state.gtaoIntensity;
+      pass.updateGtaoMaterial({
+        radius: this.state.gtaoRadius,
+      });
+    } else if (this.gtaoPass) {
+      this.gtaoPass.enabled = false;
     }
 
     this.bloomPass.enabled = this.state.bloomEnabled && this.state.tier === 'studio-ultra';
@@ -204,6 +263,10 @@ export class RenderPipeline {
   }
 
   public dispose(): void {
+    if (this.gtaoPass) {
+      this.gtaoPass.dispose();
+      this.gtaoPass = null;
+    }
     this.composer.dispose();
     this.renderTarget.dispose();
     this.contactShadows.dispose();
