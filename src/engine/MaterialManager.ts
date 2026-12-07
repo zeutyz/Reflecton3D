@@ -1,0 +1,362 @@
+import * as THREE from 'three';
+import type {
+  MaterialDiffEntry,
+  MaterialEditableValues,
+  MaterialInfo,
+} from '@/types/lab';
+
+interface TrackedMaterial {
+  material: THREE.Material;
+  originalMaterial: THREE.Material;
+  meshes: Set<THREE.Mesh>;
+  originalValues: MaterialEditableValues;
+  currentValues: MaterialEditableValues;
+  originalTransparent: boolean;
+  originalDepthWrite: boolean;
+  wasUpgradedToPhysical: boolean;
+}
+
+function colorToHex(color: THREE.Color | undefined, fallback = '#ffffff'): string {
+  if (!color) return fallback;
+  return `#${color.getHexString()}`;
+}
+
+function extractEditableValues(mat: THREE.Material): MaterialEditableValues {
+  const std = mat as THREE.MeshStandardMaterial;
+  const phys = mat as THREE.MeshPhysicalMaterial;
+  const isPhys = Boolean((mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial);
+
+  return {
+    baseColor: colorToHex(std.color, '#ffffff'),
+    metalness: typeof std.metalness === 'number' ? std.metalness : 0,
+    roughness: typeof std.roughness === 'number' ? std.roughness : 0.5,
+    normalScale: std.normalScale ? std.normalScale.x : 1,
+    emissive: colorToHex(std.emissive, '#000000'),
+    emissiveIntensity: typeof std.emissiveIntensity === 'number' ? std.emissiveIntensity : 1,
+    opacity: typeof mat.opacity === 'number' ? mat.opacity : 1,
+    transmission: isPhys && typeof phys.transmission === 'number' ? phys.transmission : 0,
+    ior: isPhys && typeof phys.ior === 'number' ? phys.ior : 1.5,
+    thickness: isPhys && typeof phys.thickness === 'number' ? phys.thickness : 0,
+    clearcoat: isPhys && typeof phys.clearcoat === 'number' ? phys.clearcoat : 0,
+    clearcoatRoughness:
+      isPhys && typeof phys.clearcoatRoughness === 'number' ? phys.clearcoatRoughness : 0,
+  };
+}
+
+function valuesDiffer(a: string | number, b: string | number): boolean {
+  if (typeof a === 'number' && typeof b === 'number') {
+    return Math.abs(a - b) > 0.001;
+  }
+  return String(a).toLowerCase() !== String(b).toLowerCase();
+}
+
+export class MaterialManager {
+  private tracked = new Map<string, TrackedMaterial>();
+  private comparingOriginal = false;
+
+  public indexAsset(root: THREE.Object3D | null): MaterialInfo[] {
+    this.tracked.clear();
+    this.comparingOriginal = false;
+
+    if (!root) return [];
+
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+
+      for (const mat of mats) {
+        const existing = this.tracked.get(mat.uuid);
+        if (existing) {
+          existing.meshes.add(mesh);
+          continue;
+        }
+        const snapshot = extractEditableValues(mat);
+        this.tracked.set(mat.uuid, {
+          material: mat,
+          originalMaterial: mat,
+          meshes: new Set([mesh]),
+          originalValues: { ...snapshot },
+          currentValues: { ...snapshot },
+          originalTransparent: mat.transparent,
+          originalDepthWrite: mat.depthWrite,
+          wasUpgradedToPhysical: false,
+        });
+      }
+    });
+
+    return this.getMaterialInfos();
+  }
+
+  public getMaterialInfos(): MaterialInfo[] {
+    const result: MaterialInfo[] = [];
+
+    this.tracked.forEach((entry, uuid) => {
+      const mat = entry.material;
+      const std = mat as THREE.MeshStandardMaterial;
+      const isPhysical = Boolean((mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial);
+
+      const modifiedKeys = (
+        Object.keys(entry.currentValues) as (keyof MaterialEditableValues)[]
+      ).filter((key) => valuesDiffer(entry.currentValues[key], entry.originalValues[key]));
+
+      result.push({
+        uuid,
+        name: mat.name?.trim() || `${mat.type}_${mat.id}`,
+        type: mat.type,
+        isPhysical,
+        wasUpgradedToPhysical: entry.wasUpgradedToPhysical,
+        hasNormalMap: Boolean(std.normalMap),
+        hasColorMap: Boolean(std.map),
+        hasRoughnessMap: Boolean(std.roughnessMap),
+        hasMetalnessMap: Boolean(std.metalnessMap),
+        hasEmissiveMap: Boolean(std.emissiveMap),
+        meshUuids: Array.from(entry.meshes).map((m) => m.uuid),
+        values: { ...entry.currentValues },
+        originalValues: { ...entry.originalValues },
+        modifiedKeys,
+      });
+    });
+
+    return result;
+  }
+
+  public getModifiedMaterialUuids(): Set<string> {
+    const set = new Set<string>();
+    this.tracked.forEach((entry, uuid) => {
+      const hasDiff = (
+        Object.keys(entry.currentValues) as (keyof MaterialEditableValues)[]
+      ).some((k) => valuesDiffer(entry.currentValues[k], entry.originalValues[k]));
+      if (hasDiff || entry.wasUpgradedToPhysical) {
+        set.add(uuid);
+      }
+    });
+    return set;
+  }
+
+  public updateProperty<K extends keyof MaterialEditableValues>(
+    materialUuid: string,
+    key: K,
+    value: MaterialEditableValues[K],
+  ): MaterialInfo[] {
+    const entry = this.tracked.get(materialUuid);
+    if (!entry) return this.getMaterialInfos();
+
+    entry.currentValues[key] = value;
+
+    // Auto-exit Compare Original mode when the user actively edits a material
+    if (this.comparingOriginal) {
+      this.setCompareOriginal(false);
+    } else {
+      this.applyValuesToMaterial(entry, entry.currentValues);
+    }
+
+    return this.getMaterialInfos();
+  }
+
+  public upgradeToPhysical(materialUuid: string): {
+    materials: MaterialInfo[];
+    newMaterialUuid: string;
+  } {
+    const entry = this.tracked.get(materialUuid);
+    if (!entry) {
+      return { materials: this.getMaterialInfos(), newMaterialUuid: materialUuid };
+    }
+    if ((entry.material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) {
+      return { materials: this.getMaterialInfos(), newMaterialUuid: materialUuid };
+    }
+
+    const std = entry.material as THREE.MeshStandardMaterial;
+    const physical = new THREE.MeshPhysicalMaterial({
+      name: std.name,
+      color: std.color ? std.color.clone() : new THREE.Color('#ffffff'),
+      map: std.map ?? null,
+      metalness: typeof std.metalness === 'number' ? std.metalness : 0,
+      metalnessMap: std.metalnessMap ?? null,
+      roughness: typeof std.roughness === 'number' ? std.roughness : 0.5,
+      roughnessMap: std.roughnessMap ?? null,
+      normalMap: std.normalMap ?? null,
+      normalScale: std.normalScale ? std.normalScale.clone() : new THREE.Vector2(1, 1),
+      aoMap: std.aoMap ?? null,
+      aoMapIntensity: std.aoMapIntensity ?? 1,
+      emissive: std.emissive ? std.emissive.clone() : new THREE.Color('#000000'),
+      emissiveMap: std.emissiveMap ?? null,
+      emissiveIntensity: std.emissiveIntensity ?? 1,
+      alphaMap: std.alphaMap ?? null,
+      opacity: std.opacity,
+      transparent: std.transparent,
+      side: std.side,
+      depthWrite: std.depthWrite,
+      transmission: 0,
+      ior: 1.5,
+      thickness: 0.5,
+      clearcoat: 0,
+      clearcoatRoughness: 0.1,
+    });
+
+    // Replace references on all meshes that used this material
+    entry.meshes.forEach((mesh) => {
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) => (m === entry.material ? physical : m));
+      } else if (mesh.material === entry.material) {
+        mesh.material = physical;
+      }
+    });
+
+    // Keep tracking under the new UUID so SelectionManager & Outliner stay synced
+    this.tracked.delete(materialUuid);
+    entry.material = physical;
+    entry.wasUpgradedToPhysical = true;
+    entry.currentValues.thickness = 0.5;
+    entry.currentValues.clearcoatRoughness = 0.1;
+    this.tracked.set(physical.uuid, entry);
+
+    if (!this.comparingOriginal) {
+      this.applyValuesToMaterial(entry, entry.currentValues);
+    }
+
+    return { materials: this.getMaterialInfos(), newMaterialUuid: physical.uuid };
+  }
+
+  public resetProperty(materialUuid: string, key: keyof MaterialEditableValues): MaterialInfo[] {
+    const entry = this.tracked.get(materialUuid);
+    if (!entry) return this.getMaterialInfos();
+
+    entry.currentValues = {
+      ...entry.currentValues,
+      [key]: entry.originalValues[key],
+    };
+
+    if (!this.comparingOriginal) {
+      this.applyValuesToMaterial(entry, entry.currentValues);
+    }
+
+    return this.getMaterialInfos();
+  }
+
+  public resetMaterial(materialUuid: string): {
+    materials: MaterialInfo[];
+    activeMaterialUuid: string;
+  } {
+    const entry = this.tracked.get(materialUuid);
+    if (!entry) {
+      return { materials: this.getMaterialInfos(), activeMaterialUuid: materialUuid };
+    }
+
+    let nextUuid = materialUuid;
+    if (entry.wasUpgradedToPhysical && entry.material !== entry.originalMaterial) {
+      const upgraded = entry.material;
+      entry.meshes.forEach((mesh) => {
+        if (Array.isArray(mesh.material)) {
+          mesh.material = mesh.material.map((m) => (m === upgraded ? entry.originalMaterial : m));
+        } else if (mesh.material === upgraded) {
+          mesh.material = entry.originalMaterial;
+        }
+      });
+      upgraded.dispose();
+      this.tracked.delete(materialUuid);
+      entry.material = entry.originalMaterial;
+      entry.wasUpgradedToPhysical = false;
+      nextUuid = entry.originalMaterial.uuid;
+      this.tracked.set(nextUuid, entry);
+    }
+
+    entry.currentValues = { ...entry.originalValues };
+    this.applyValuesToMaterial(entry, entry.originalValues, true);
+
+    return { materials: this.getMaterialInfos(), activeMaterialUuid: nextUuid };
+  }
+
+  public resetAllMaterials(): MaterialInfo[] {
+    const uuids = Array.from(this.tracked.keys());
+    for (const uuid of uuids) {
+      this.resetMaterial(uuid);
+    }
+    this.comparingOriginal = false;
+    return this.getMaterialInfos();
+  }
+
+  public setCompareOriginal(compare: boolean): boolean {
+    if (this.comparingOriginal === compare) return this.comparingOriginal;
+    this.comparingOriginal = compare;
+
+    this.tracked.forEach((entry) => {
+      if (compare) {
+        this.applyValuesToMaterial(entry, entry.originalValues, true);
+      } else {
+        this.applyValuesToMaterial(entry, entry.currentValues, false);
+      }
+    });
+
+    return this.comparingOriginal;
+  }
+
+  public isComparingOriginal(): boolean {
+    return this.comparingOriginal;
+  }
+
+  public getMaterialDiff(): MaterialDiffEntry[] {
+    const diffs: MaterialDiffEntry[] = [];
+
+    this.tracked.forEach((entry) => {
+      const changes: Record<string, { original: string | number; current: string | number }> = {};
+      for (const key of Object.keys(entry.currentValues) as (keyof MaterialEditableValues)[]) {
+        const orig = entry.originalValues[key];
+        const curr = entry.currentValues[key];
+        if (valuesDiffer(curr, orig)) {
+          changes[key] = { original: orig, current: curr };
+        }
+      }
+
+      if (Object.keys(changes).length > 0 || entry.wasUpgradedToPhysical) {
+        diffs.push({
+          materialName: entry.material.name || entry.material.uuid,
+          materialType: entry.material.type,
+          upgradedToPhysical: entry.wasUpgradedToPhysical,
+          changes,
+        });
+      }
+    });
+
+    return diffs;
+  }
+
+  private applyValuesToMaterial(
+    entry: TrackedMaterial,
+    values: MaterialEditableValues,
+    restoringOriginalFlags = false,
+  ): void {
+    const mat = entry.material;
+    const std = mat as THREE.MeshStandardMaterial;
+    const phys = mat as THREE.MeshPhysicalMaterial;
+
+    if (std.color) std.color.set(values.baseColor);
+    if (typeof std.metalness === 'number') std.metalness = values.metalness;
+    if (typeof std.roughness === 'number') std.roughness = values.roughness;
+    if (std.normalScale) std.normalScale.set(values.normalScale, values.normalScale);
+    if (std.emissive) std.emissive.set(values.emissive);
+    if (typeof std.emissiveIntensity === 'number') std.emissiveIntensity = values.emissiveIntensity;
+
+    mat.opacity = values.opacity;
+    if (restoringOriginalFlags && Math.abs(values.opacity - entry.originalValues.opacity) < 0.001) {
+      mat.transparent = entry.originalTransparent;
+      mat.depthWrite = entry.originalDepthWrite;
+    } else if (values.opacity < 0.999) {
+      mat.transparent = true;
+      mat.depthWrite = false;
+    } else {
+      mat.transparent = entry.originalTransparent;
+      mat.depthWrite = entry.originalDepthWrite;
+    }
+
+    if ((mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) {
+      phys.transmission = values.transmission;
+      phys.ior = values.ior;
+      phys.thickness = values.thickness;
+      phys.clearcoat = values.clearcoat;
+      phys.clearcoatRoughness = values.clearcoatRoughness;
+    }
+
+    mat.needsUpdate = true;
+  }
+}
