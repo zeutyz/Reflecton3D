@@ -29,6 +29,84 @@ describe('ExportManager & Formatters', () => {
     expect(snippet).toContain('camera.fov = 40;');
   });
 
+  it('exports v2.0 custom Sun & Area Softbox lights with RectAreaLightUniformsLib and shadow config in Three.js snippet', () => {
+    const exporter = new ExportManager();
+    const config = exporter.buildWebsiteConfig({
+      assetName: 'watch_hero.glb',
+      lighting: { ...INITIAL_LIGHTING, shadowsEnabled: true, presetRigEnabled: false },
+      sceneLights: [
+        {
+          uuid: 'sun-1',
+          name: 'Sun_Key',
+          kind: 'sun',
+          enabled: true,
+          color: '#fff4e6',
+          kelvin: 5600,
+          useKelvin: true,
+          intensity: 3.4,
+          position: [5, 8, 4],
+          rotationDeg: [-45, 30, 0],
+          castShadow: true,
+          supportsShadow: true,
+          shadowMapSize: 2048,
+          shadowBias: -0.0004,
+          shadowRadius: 3,
+          shadowFrustum: 8,
+          width: 3,
+          height: 2,
+          angleDeg: 35,
+          penumbra: 0.35,
+          distance: 20,
+          decay: 2,
+        },
+        {
+          uuid: 'area-1',
+          name: 'Softbox_Fill',
+          kind: 'area',
+          enabled: true,
+          color: '#e8f1ff',
+          kelvin: 7000,
+          useKelvin: true,
+          intensity: 5.0,
+          position: [-3, 2.5, 2],
+          rotationDeg: [0, -45, 0],
+          castShadow: false,
+          supportsShadow: false,
+          shadowMapSize: 1024,
+          shadowBias: -0.0004,
+          shadowRadius: 3,
+          shadowFrustum: 7,
+          width: 4,
+          height: 2.5,
+          angleDeg: 35,
+          penumbra: 0.35,
+          distance: 20,
+          decay: 2,
+        },
+      ],
+      scenePrimitives: [],
+      camera: {
+        projection: 'perspective',
+        fov: 45,
+        position: [3, 2, 4],
+        target: [0, 0.8, 0],
+      },
+      materialOverrides: [],
+    });
+
+    expect(config.schemaVersion).toBe('2.0');
+    expect(config.renderer.shadowsEnabled).toBe(true);
+    expect(config.sceneLights).toHaveLength(2);
+
+    const snippet = exporter.generateThreeJsSnippet(config);
+    expect(snippet).toContain('RectAreaLightUniformsLib.init()');
+    expect(snippet).toContain('THREE.DirectionalLight');
+    expect(snippet).toContain('THREE.RectAreaLight');
+    expect(snippet).toContain('renderer.shadowMap.enabled = true;');
+    expect(snippet).toContain('castShadow = true;');
+    expect(snippet).toContain('shadow.mapSize.set(2048, 2048)');
+  });
+
   it('formats bytes, counts, durations, and clamps ranges accurately', () => {
     expect(formatBytes(0)).toBe('0 B');
     expect(formatBytes(1024)).toBe('1.00 KB');

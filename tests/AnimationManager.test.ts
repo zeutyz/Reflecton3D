@@ -98,4 +98,47 @@ describe('AnimationManager (Paused Default, Dope Sheet & Blender Clip Splitter)'
 
     mgr.dispose();
   });
+
+  it('defaults to Master Scene Timeline (playbackScope="all") on multi-clip GLBs and synchronizes all clips', () => {
+    const root = new THREE.Group();
+    const door = new THREE.Object3D();
+    door.name = 'Door';
+    const fan = new THREE.Object3D();
+    fan.name = 'Fan';
+    root.add(door, fan);
+
+    const clipA = new THREE.AnimationClip('Open_Door', 2.0, [
+      new THREE.VectorKeyframeTrack('Door.position', [0, 2], [0, 0, 0, 2, 0, 0]),
+    ]);
+    const clipB = new THREE.AnimationClip('Spin_Fan', 4.0, [
+      new THREE.VectorKeyframeTrack('Fan.position', [0, 4], [0, 0, 0, 0, 4, 0]),
+    ]);
+
+    const mgr = new AnimationManager();
+    const state = mgr.load(root, [clipA, clipB]);
+
+    // Master Timeline is default, paused at 0.00s, spanning longest clip (4.0s)
+    expect(state.playbackScope).toBe('all');
+    expect(state.isPlaying).toBe(false);
+    expect(state.currentTime).toBe(0);
+    expect(state.duration).toBeCloseTo(4.0);
+
+    // Seeking on Master Timeline moves both clips synchronously
+    mgr.seek(1.0);
+    expect(door.position.x).toBeCloseTo(1.0, 2);
+    expect(fan.position.y).toBeCloseTo(1.0, 2);
+
+    // Switching to single clip isolates only that clip's duration
+    const singleState = mgr.selectClip(0);
+    expect(singleState.playbackScope).toBe('single');
+    expect(singleState.activeClipIndex).toBe(0);
+    expect(singleState.duration).toBeCloseTo(2.0);
+
+    // Switching back to Master Timeline restores full 4.0s scene duration
+    const masterAgain = mgr.selectAllMaster();
+    expect(masterAgain.playbackScope).toBe('all');
+    expect(masterAgain.duration).toBeCloseTo(4.0);
+
+    mgr.dispose();
+  });
 });

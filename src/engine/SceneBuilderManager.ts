@@ -121,8 +121,9 @@ function createCycloramaGeometry(
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
+      // Front-facing winding: +Y on floor, +Z on vertical back wall (facing camera)
+      indices.push(a, b, c);
+      indices.push(b, d, c);
     }
   }
 

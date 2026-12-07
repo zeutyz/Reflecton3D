@@ -75,6 +75,17 @@ function filterTree(nodes: SceneNodeInfo[], query: string): SceneNodeInfo[] {
   return nodes.map(walk).filter((n): n is SceneNodeInfo => n !== null);
 }
 
+function countSceneItems(nodes: SceneNodeInfo[]): number {
+  let total = 0;
+  for (const node of nodes) {
+    if (node.kind !== 'Group' && node.kind !== 'Scene') {
+      total += 1;
+    }
+    total += countSceneItems(node.children);
+  }
+  return total;
+}
+
 function hasHiddenNodes(nodes: SceneNodeInfo[]): boolean {
   for (const node of nodes) {
     if (!node.visible) return true;
@@ -210,7 +221,7 @@ export function OutlinerPanel({
 }: OutlinerPanelProps) {
   const sceneTree = useLabStore((s) => s.sceneTree);
   const selectedObjectUuid = useLabStore((s) => s.selectedObjectUuid);
-  const objectCount = useLabStore((s) => s.diagnosticsStatic?.objects ?? 0);
+  const objectCount = useMemo(() => countSceneItems(sceneTree), [sceneTree]);
 
   const [search, setSearch] = useState('');
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
