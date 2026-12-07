@@ -1,4 +1,5 @@
-import { Code2, Crosshair, Download, Scan } from 'lucide-react';
+import { useRef } from 'react';
+import { Code2, Crosshair, Download, Scan, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
 import type { CameraProjection, CameraViewPreset, NavigationMode } from '@/types/lab';
@@ -15,6 +16,7 @@ export interface CameraInspectorProps {
   onFrameAll: () => void;
   onCopyWebsiteSnippet: () => Promise<void>;
   onDownloadWebsiteConfig: () => void;
+  onImportWebsiteConfig: (file: File) => Promise<void>;
 }
 
 const VIEW_BUTTONS: { id: CameraViewPreset; label: string; keyHint?: string }[] = [
@@ -36,8 +38,11 @@ export function CameraInspector({
   onFrameAll,
   onCopyWebsiteSnippet,
   onDownloadWebsiteConfig,
+  onImportWebsiteConfig,
 }: CameraInspectorProps) {
   const viewport = useLabStore((s) => s.viewport);
+  const sceneLightsCount = useLabStore((s) => s.sceneLights.length);
+  const configFileInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div className="space-y-2 p-2">
@@ -172,11 +177,29 @@ export function CameraInspector({
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Website Parity Export" defaultOpen>
+      <CollapsibleSection title="Website Scene Config (Export / Import)" defaultOpen>
         <p className="mb-2 text-[10.5px] leading-snug text-[#9c9c9c]">
-          Export exact renderer tone mapping, exposure, IBL rotation, camera framing, and material
-          overrides to reproduce this preview on your production website.
+          Exports renderer tone mapping, exposure, IBL rotation, shadows, camera framing, material
+          overrides, and all <strong>{sceneLightsCount} custom studio lights</strong> ready for your
+          production website.
         </p>
+        <input
+          ref={configFileInputRef}
+          type="file"
+          accept=".json"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            try {
+              await onImportWebsiteConfig(file);
+              toast.success(`Imported scene config: ${file.name}`);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Failed to import scene config');
+            }
+          }}
+          className="hidden"
+        />
         <div className="space-y-1.5">
           <button
             type="button"
@@ -184,16 +207,26 @@ export function CameraInspector({
             className="flex h-[25px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#5a84c4] bg-[#4772b3] text-[11px] font-medium text-white hover:bg-[#527fc4]"
           >
             <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Copy Three.js Setup Code</span>
+            <span>Copy Three.js Scene Code</span>
           </button>
-          <button
-            type="button"
-            onClick={onDownloadWebsiteConfig}
-            className="flex h-[25px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#4a4a4a] bg-[#363636] text-[11px] font-medium text-[#dcdcdc] hover:bg-[#444444]"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Download scene-config.json</span>
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onDownloadWebsiteConfig}
+              className="flex h-[25px] items-center justify-center gap-1 rounded-[3px] border border-[#4a4a4a] bg-[#363636] text-[11px] font-medium text-[#dcdcdc] hover:bg-[#444444]"
+            >
+              <Download className="h-3 w-3" aria-hidden="true" />
+              <span>Save JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => configFileInputRef.current?.click()}
+              className="flex h-[25px] items-center justify-center gap-1 rounded-[3px] border border-[#4a4a4a] bg-[#363636] text-[11px] font-medium text-[#dcdcdc] hover:bg-[#444444]"
+            >
+              <Upload className="h-3 w-3" aria-hidden="true" />
+              <span>Load JSON</span>
+            </button>
+          </div>
         </div>
       </CollapsibleSection>
     </div>

@@ -21,6 +21,13 @@ const TABS: {
   accentClass: string;
 }[] = [
   {
+    id: 'world',
+    label: 'Scene',
+    title: 'Scene, Lights & World',
+    icon: Globe,
+    accentClass: 'text-[#e0a64b]',
+  },
+  {
     id: 'material',
     label: 'Material',
     title: 'Material Properties',
@@ -42,16 +49,9 @@ const TABS: {
     accentClass: 'text-[#86b3f5]',
   },
   {
-    id: 'world',
-    label: 'World',
-    title: 'World & Lighting',
-    icon: Globe,
-    accentClass: 'text-[#e0a64b]',
-  },
-  {
     id: 'camera',
     label: 'Camera',
-    title: 'Camera & Website Parity',
+    title: 'Camera & Website Config',
     icon: Camera,
     accentClass: 'text-[#6ec47f]',
   },

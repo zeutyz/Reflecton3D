@@ -428,6 +428,22 @@ export function App() {
           }
           worldContent={
             <LightingInspector
+              onAddLight={(kind) => {
+                const created = engineRef.current?.addSceneLight(kind);
+                if (created) toast.success(`Added ${created.name}`);
+              }}
+              onSelectObject={(uuid) => engineRef.current?.selectObject(uuid)}
+              onUpdateLight={(uuid, patch) => engineRef.current?.updateSceneLight(uuid, patch)}
+              onUpdateTransform={(patch) => engineRef.current?.updateSelectedTransform(patch)}
+              onSetTransformSpace={(space) => engineRef.current?.setTransformSpace(space)}
+              onDuplicateSelected={() => {
+                const res = engineRef.current?.duplicateSelectedObject();
+                if (res?.ok) toast.success(res.message);
+              }}
+              onDeleteSelected={() => {
+                const res = engineRef.current?.deleteSelectedObject();
+                if (res?.ok) toast.info(res.message);
+              }}
               onSelectPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
               onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
               onSetRenderTier={(tier) => engineRef.current?.setRenderTier(tier)}
@@ -446,6 +462,9 @@ export function App() {
               onFrameAll={() => engineRef.current?.frameAll()}
               onCopyWebsiteSnippet={handleCopyWebsiteSnippet}
               onDownloadWebsiteConfig={handleDownloadWebsiteConfig}
+              onImportWebsiteConfig={async (file) => {
+                await engineRef.current?.importWebsiteConfigFile(file);
+              }}
             />
           }
           diagnosticsContent={<DiagnosticsPanel />}

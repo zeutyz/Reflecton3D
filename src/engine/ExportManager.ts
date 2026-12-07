@@ -5,6 +5,8 @@ import type {
   LightingState,
   MaterialDiffEntry,
   RenderQualityState,
+  SceneLightInfo,
+  ScenePrimitiveInfo,
   WebsiteExportConfig,
 } from '@/types/lab';
 
@@ -59,19 +61,26 @@ export class ExportManager {
   public buildWebsiteConfig(params: {
     assetName: string;
     lighting: LightingState;
+    renderQuality?: RenderQualityState;
+    sceneLights?: SceneLightInfo[];
+    scenePrimitives?: ScenePrimitiveInfo[];
     camera: CameraSnapshot;
     materialOverrides: MaterialDiffEntry[];
   }): WebsiteExportConfig {
     return {
-      schemaVersion: '1.0',
+      schemaVersion: '2.0',
       exportedAt: new Date().toISOString(),
       asset: params.assetName,
       renderer: {
         toneMapping: params.lighting.toneMapping,
         toneMappingExposure: Number(params.lighting.exposure.toFixed(3)),
         outputColorSpace: 'srgb',
+        shadowsEnabled: params.lighting.shadowsEnabled,
+        transmissionResolutionScale: params.renderQuality?.transmissionResolutionScale ?? 1.0,
       },
       lighting: { ...params.lighting },
+      sceneLights: params.sceneLights ?? [],
+      scenePrimitives: params.scenePrimitives ?? [],
       camera: { ...params.camera },
       materialOverrides: params.materialOverrides,
     };
@@ -94,19 +103,80 @@ export class ExportManager {
     const [tx, ty, tz] = config.camera.target;
     const radExpr = `THREE.MathUtils.degToRad(${config.lighting.envRotation})`;
 
+    const hasAreaLights = config.sceneLights.some((l) => l.kind === 'area' && l.enabled);
+
+    const lightsLines: string[] = [];
+    if (hasAreaLights) {
+      lightsLines.push('// Required once for RectAreaLight reflections:');
+      lightsLines.push("import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';");
+      lightsLines.push('RectAreaLightUniformsLib.init();\n');
+    }
+
+    config.sceneLights.forEach((l, idx) => {
+      if (!l.enabled) return;
+      const varName = `light${idx + 1}`;
+      const [px, py, pz] = l.position;
+      const [rx, ry, rz] = l.rotationDeg;
+      const kelvinNote = l.useKelvin ? ` (${l.kelvin}K)` : '';
+
+      if (l.kind === 'sun') {
+        lightsLines.push(`// ${l.name} — Sun${kelvinNote}`);
+        lightsLines.push(`const ${varName} = new THREE.DirectionalLight('${l.color}', ${l.intensity});`);
+        lightsLines.push(`${varName}.position.set(${px}, ${py}, ${pz});`);
+        lightsLines.push(`${varName}.rotation.set(THREE.MathUtils.degToRad(${rx}), THREE.MathUtils.degToRad(${ry}), THREE.MathUtils.degToRad(${rz}));`);
+        lightsLines.push(`${varName}.add(${varName}.target); ${varName}.target.position.set(0, 0, -4);`);
+        lightsLines.push(`${varName}.castShadow = ${l.castShadow};`);
+        if (l.castShadow) {
+          lightsLines.push(`${varName}.shadow.mapSize.set(${l.shadowMapSize}, ${l.shadowMapSize});`);
+          lightsLines.push(`${varName}.shadow.camera.left = -${l.shadowFrustum}; ${varName}.shadow.camera.right = ${l.shadowFrustum};`);
+          lightsLines.push(`${varName}.shadow.camera.top = ${l.shadowFrustum}; ${varName}.shadow.camera.bottom = -${l.shadowFrustum};`);
+          lightsLines.push(`${varName}.shadow.bias = ${l.shadowBias}; ${varName}.shadow.radius = ${l.shadowRadius};`);
+        }
+        lightsLines.push(`scene.add(${varName});\n`);
+      } else if (l.kind === 'area') {
+        lightsLines.push(`// ${l.name} — Area Softbox${kelvinNote}`);
+        lightsLines.push(`const ${varName} = new THREE.RectAreaLight('${l.color}', ${l.intensity}, ${l.width}, ${l.height});`);
+        lightsLines.push(`${varName}.position.set(${px}, ${py}, ${pz});`);
+        lightsLines.push(`${varName}.rotation.set(THREE.MathUtils.degToRad(${rx}), THREE.MathUtils.degToRad(${ry}), THREE.MathUtils.degToRad(${rz}));`);
+        lightsLines.push(`scene.add(${varName});\n`);
+      } else if (l.kind === 'spot') {
+        lightsLines.push(`// ${l.name} — Spot${kelvinNote}`);
+        lightsLines.push(`const ${varName} = new THREE.SpotLight('${l.color}', ${l.intensity}, ${l.distance}, THREE.MathUtils.degToRad(${l.angleDeg}), ${l.penumbra}, ${l.decay});`);
+        lightsLines.push(`${varName}.position.set(${px}, ${py}, ${pz});`);
+        lightsLines.push(`${varName}.rotation.set(THREE.MathUtils.degToRad(${rx}), THREE.MathUtils.degToRad(${ry}), THREE.MathUtils.degToRad(${rz}));`);
+        lightsLines.push(`${varName}.add(${varName}.target); ${varName}.target.position.set(0, 0, -4);`);
+        lightsLines.push(`${varName}.castShadow = ${l.castShadow};`);
+        if (l.castShadow) {
+          lightsLines.push(`${varName}.shadow.mapSize.set(${l.shadowMapSize}, ${l.shadowMapSize}); ${varName}.shadow.bias = ${l.shadowBias};`);
+        }
+        lightsLines.push(`scene.add(${varName});\n`);
+      } else {
+        lightsLines.push(`// ${l.name} — Point${kelvinNote}`);
+        lightsLines.push(`const ${varName} = new THREE.PointLight('${l.color}', ${l.intensity}, ${l.distance}, ${l.decay});`);
+        lightsLines.push(`${varName}.position.set(${px}, ${py}, ${pz});`);
+        lightsLines.push(`${varName}.castShadow = ${l.castShadow};`);
+        if (l.castShadow) {
+          lightsLines.push(`${varName}.shadow.mapSize.set(${l.shadowMapSize}, ${l.shadowMapSize}); ${varName}.shadow.bias = ${l.shadowBias};`);
+        }
+        lightsLines.push(`scene.add(${varName});\n`);
+      }
+    });
+
     const bloomSection =
       renderQuality && renderQuality.tier === 'studio-ultra' && renderQuality.bloomEnabled
-        ? `\n// Studio Ultra Post-Processing (EffectComposer + UnrealBloomPass + OutputPass)\nrenderer.transmissionResolutionScale = ${renderQuality.transmissionResolutionScale};\nconst bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), ${renderQuality.bloomStrength}, ${renderQuality.bloomRadius}, ${renderQuality.bloomThreshold});\ncomposer.addPass(new RenderPass(scene, camera));\ncomposer.addPass(bloomPass);\ncomposer.addPass(new OutputPass());\n`
-        : `\nrenderer.transmissionResolutionScale = ${renderQuality?.transmissionResolutionScale ?? 1.0};\n`;
+        ? `// Optional Studio Bloom (EffectComposer + UnrealBloomPass + OutputPass)\nconst bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), ${renderQuality.bloomStrength}, ${renderQuality.bloomRadius}, ${renderQuality.bloomThreshold});\n`
+        : '';
 
-    return `// Three.js Preview Lab — Website Parity Configuration
+    return `// Three.js Preview Lab v2.0 — Production Website Scene Configuration
 // Asset: ${config.asset}
 // Preset: ${config.lighting.preset}${config.lighting.customEnvName ? ` (Custom IBL: ${config.lighting.customEnvName})` : ''}
-// Target Tier: ${renderQuality?.tier ?? 'studio-ultra'}
 
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = ${tmMap[config.renderer.toneMapping] ?? 'THREE.ACESFilmicToneMapping'};
 renderer.toneMappingExposure = ${config.renderer.toneMappingExposure};
+renderer.shadowMap.enabled = ${config.renderer.shadowsEnabled};
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.transmissionResolutionScale = ${config.renderer.transmissionResolutionScale};
 ${bloomSection}
 scene.environmentIntensity = ${config.lighting.environmentIntensity};
 scene.environmentRotation.set(0, ${radExpr}, 0);
@@ -118,6 +188,8 @@ ${
       : `scene.background = envMap;\nscene.backgroundBlurriness = 0.08;\nscene.backgroundRotation.set(0, ${radExpr}, 0);`
 }
 
+${lightsLines.length > 0 ? `// --- Authored Scene Lights (${config.sceneLights.filter((l) => l.enabled).length}) ---\n${lightsLines.join('\n')}` : '// Using Studio IBL + Preset Fill Rig'}
+// --- Camera Framing ---
 camera.fov = ${config.camera.fov};
 camera.position.set(${cx}, ${cy}, ${cz});
 camera.updateProjectionMatrix();

@@ -1078,9 +1078,57 @@ export class PreviewEngine {
     return this.exportManager.buildWebsiteConfig({
       assetName: this.currentMetadata?.assetName ?? 'untitled.glb',
       lighting: this.lightingManager.getState(),
+      renderQuality: this.renderPipeline.getState(),
+      sceneLights: this.sceneBuilder.getLightInfos(),
+      scenePrimitives: this.sceneBuilder.getPrimitiveInfos(),
       camera: this.cameraRig.getSnapshot(),
       materialOverrides: this.materialManager.getMaterialDiff(),
     });
+  }
+
+  public async importWebsiteConfigFile(file: File): Promise<void> {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as Partial<WebsiteExportConfig>;
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Invalid Preview Lab scene config JSON.');
+    }
+
+    if (parsed.lighting) {
+      if (parsed.lighting.preset) {
+        this.lightingManager.applyPreset(parsed.lighting.preset, false);
+      }
+      const nextLighting = this.lightingManager.updateSettings(parsed.lighting);
+      useLabStore.getState().setLighting(nextLighting);
+    }
+
+    if (Array.isArray(parsed.sceneLights) || Array.isArray(parsed.scenePrimitives)) {
+      this.transformController.detach();
+      this.sceneBuilder.importSceneElements(parsed.sceneLights, parsed.scenePrimitives);
+      this.sceneBuilder.userPrimitivesGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          this.meshGeometryManager.registerMesh(obj as THREE.Mesh);
+        }
+      });
+      const mats = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+      useLabStore.getState().setMaterials(mats);
+      this.syncSceneBuilderState();
+    }
+
+    if (parsed.camera) {
+      this.cameraRig.setProjection(parsed.camera.projection ?? 'perspective');
+      this.cameraRig.setFov(parsed.camera.fov ?? 45);
+      if (Array.isArray(parsed.camera.position) && parsed.camera.position.length === 3) {
+        this.cameraRig.activeCamera.position.set(...parsed.camera.position);
+      }
+      if (Array.isArray(parsed.camera.target) && parsed.camera.target.length === 3) {
+        this.cameraRig.controls.target.set(...parsed.camera.target);
+      }
+      this.cameraRig.controls.update();
+      useLabStore.getState().setViewport({
+        projection: this.cameraRig.getProjection(),
+        fov: this.cameraRig.getFov(),
+      });
+    }
   }
 
   public getWebsiteThreeJsSnippet(): string {

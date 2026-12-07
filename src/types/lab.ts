@@ -334,15 +334,19 @@ export interface CameraSnapshot {
 }
 
 export interface WebsiteExportConfig {
-  schemaVersion: '1.0';
+  schemaVersion: '2.0';
   exportedAt: string;
   asset: string;
   renderer: {
     toneMapping: ToneMappingMode;
     toneMappingExposure: number;
     outputColorSpace: 'srgb';
+    shadowsEnabled: boolean;
+    transmissionResolutionScale: number;
   };
   lighting: LightingState;
+  sceneLights: SceneLightInfo[];
+  scenePrimitives: ScenePrimitiveInfo[];
   camera: CameraSnapshot;
   materialOverrides: MaterialDiffEntry[];
 }
