@@ -1,12 +1,11 @@
 import React, { useRef } from 'react';
 import {
   Box,
-  Code2,
-  Download,
   Film,
   FolderOpen,
   Keyboard,
   MousePointer2,
+  Package,
   PanelRight,
   Sparkles,
   Sun,
@@ -20,8 +19,7 @@ import { ToolbarButton } from '@/components/blender/ToolbarButton';
 export interface TopHeaderProps {
   onOpenAssetFiles: (files: File[]) => Promise<void>;
   onLoadDemo: () => void;
-  onExportGlb: () => Promise<void>;
-  onCopyWebsiteSnippet: () => Promise<void>;
+  onOpenExportStudio: () => void;
   onSelectLightingPreset: (preset: LightingPresetId) => void;
   onSetNavigationMode: (mode: NavigationMode) => void;
 }
@@ -62,8 +60,7 @@ const SHORTCUTS: [string, string][] = [
 export function TopHeader({
   onOpenAssetFiles,
   onLoadDemo,
-  onExportGlb,
-  onCopyWebsiteSnippet,
+  onOpenExportStudio,
   onSelectLightingPreset,
   onSetNavigationMode,
 }: TopHeaderProps) {
@@ -127,23 +124,10 @@ export function TopHeader({
             <Sparkles className="h-3.5 w-3.5 text-[#7aa8f0]" aria-hidden="true" />
             <span className="hidden md:inline">Demo Rig</span>
           </ToolbarButton>
-
-          <ToolbarButton label="Export Modified GLB" onClick={onExportGlb}>
-            <Download className="h-3.5 w-3.5 text-[#5ec47a]" aria-hidden="true" />
-            <span>Export GLB</span>
-          </ToolbarButton>
-
-          <ToolbarButton
-            label="Copy Three.js Website Parity Config"
-            onClick={onCopyWebsiteSnippet}
-          >
-            <Code2 className="h-3.5 w-3.5 text-[#b794f6]" aria-hidden="true" />
-            <span className="hidden lg:inline">Website Code</span>
-          </ToolbarButton>
         </div>
       </div>
 
-      {/* Right: Lighting Quick Switcher, Input Scheme, Workspace Toggles, Shortcuts */}
+      {/* Right: Lighting Quick Switcher, Primary Export Studio CTA, Input Scheme, Workspace Toggles */}
       <div className="flex items-center gap-1.5">
         <div className="hidden items-center gap-1 sm:flex">
           <Sun className="h-3.5 w-3.5 text-[#e0a64b]" aria-hidden="true" />
@@ -160,6 +144,17 @@ export function TopHeader({
             ))}
           </select>
         </div>
+
+        <button
+          type="button"
+          aria-label="Open Export Studio (Web Bundle, GLB & Scene Config)"
+          title="Export Multi-Tier Web Bundle (.ZIP), GLB, Contact Shadow & Scene Config"
+          onClick={onOpenExportStudio}
+          className="inline-flex h-[24px] items-center gap-1.5 rounded-[3px] border border-[#6a95db] bg-[#4772b3] px-2.5 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-[#5483c7]"
+        >
+          <Package className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Export Studio</span>
+        </button>
 
         <ToolbarButton
           label={

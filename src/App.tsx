@@ -19,6 +19,7 @@ import { LightingInspector } from '@/components/properties/LightingInspector';
 import { CameraInspector } from '@/components/properties/CameraInspector';
 import { DiagnosticsPanel } from '@/components/properties/DiagnosticsPanel';
 import { AnimationTimeline } from '@/components/timeline/AnimationTimeline';
+import { ExportStudioModal } from '@/components/export/ExportStudioModal';
 import { attachBlenderHotkeys } from '@/utils/hotkeys';
 
 export function App() {
@@ -27,6 +28,7 @@ export function App() {
   const engineRef = useRef<PreviewEngine | null>(null);
   const [engineReady, setEngineReady] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [exportStudioOpen, setExportStudioOpen] = useState(false);
 
   const showRightDock = useLabStore((s) => s.showRightDock);
   const showTimelineDock = useLabStore((s) => s.showTimelineDock);
@@ -162,15 +164,18 @@ export function App() {
     }
   }, []);
 
-  const handleCopyWebsiteSnippet = useCallback(async () => {
+  const getWebsiteSnippet = useCallback(() => {
+    return engineRef.current?.getWebsiteThreeJsSnippet() ?? '';
+  }, []);
+
+  const handleDownloadContactShadow = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine) return;
     try {
-      const snippet = engine.getWebsiteThreeJsSnippet();
-      await navigator.clipboard.writeText(snippet);
-      toast.success('Copied Three.js Website Parity snippet to clipboard');
-    } catch {
-      toast.error('Clipboard access denied');
+      const filename = await engine.downloadContactShadowPng();
+      toast.success(`Downloaded ${filename}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Contact shadow export failed');
     }
   }, []);
 
@@ -212,22 +217,22 @@ export function App() {
     : null;
 
   return (
-    <WorkspaceShell
-      showRightDock={showRightDock}
-      showTimelineDock={showTimelineDock}
-      header={
-        <TopHeader
-          onOpenAssetFiles={handleOpenAssetFiles}
-          onLoadDemo={() => {
-            engineRef.current?.loadDemoAsset();
-            toast.info('Loaded built-in Demo Showcase Rig');
-          }}
-          onExportGlb={handleExportGlb}
-          onCopyWebsiteSnippet={handleCopyWebsiteSnippet}
-          onSelectLightingPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
-          onSetNavigationMode={(mode) => engineRef.current?.setNavigationMode(mode)}
-        />
-      }
+    <>
+      <WorkspaceShell
+        showRightDock={showRightDock}
+        showTimelineDock={showTimelineDock}
+        header={
+          <TopHeader
+            onOpenAssetFiles={handleOpenAssetFiles}
+            onLoadDemo={() => {
+              engineRef.current?.loadDemoAsset();
+              toast.info('Loaded built-in Demo Showcase Rig');
+            }}
+            onOpenExportStudio={() => setExportStudioOpen(true)}
+            onSelectLightingPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
+            onSetNavigationMode={(mode) => engineRef.current?.setNavigationMode(mode)}
+          />
+        }
       viewport={
         <ViewportCanvas
           mountRef={mountRef}
@@ -448,6 +453,10 @@ export function App() {
               onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
               onSetRenderTier={(tier) => engineRef.current?.setRenderTier(tier)}
               onUpdateRenderQuality={(patch) => engineRef.current?.updateRenderQuality(patch)}
+              onRebakeContactShadow={() => engineRef.current?.rebakeContactShadow()}
+              onRefreshBounceProbe={async () => {
+                await engineRef.current?.refreshBounceProbe();
+              }}
               onUploadEnvironment={handleLoadEnvironment}
               onClearCustomEnvironment={() => engineRef.current?.clearCustomEnvironment()}
             />
@@ -460,11 +469,7 @@ export function App() {
               onSetNavigationMode={(mode) => engineRef.current?.setNavigationMode(mode)}
               onFrameSelected={() => engineRef.current?.frameSelected()}
               onFrameAll={() => engineRef.current?.frameAll()}
-              onCopyWebsiteSnippet={handleCopyWebsiteSnippet}
-              onDownloadWebsiteConfig={handleDownloadWebsiteConfig}
-              onImportWebsiteConfig={async (file) => {
-                await engineRef.current?.importWebsiteConfigFile(file);
-              }}
+              onOpenExportStudio={() => setExportStudioOpen(true)}
             />
           }
           diagnosticsContent={<DiagnosticsPanel />}
@@ -482,5 +487,23 @@ export function App() {
       }
       statusBar={<StatusBar />}
     />
+
+      <ExportStudioModal
+        open={exportStudioOpen}
+        onClose={() => setExportStudioOpen(false)}
+        getWebsiteSnippet={getWebsiteSnippet}
+        onExportBundle={async (opts, onProgress) => {
+          const engine = engineRef.current;
+          if (!engine) throw new Error('Engine not initialized');
+          return engine.exportWebBundle(opts, onProgress);
+        }}
+        onExportSingleGlb={handleExportGlb}
+        onDownloadWebsiteConfig={handleDownloadWebsiteConfig}
+        onImportWebsiteConfig={async (file) => {
+          await engineRef.current?.importWebsiteConfigFile(file);
+        }}
+        onDownloadContactShadow={handleDownloadContactShadow}
+      />
+    </>
   );
 }

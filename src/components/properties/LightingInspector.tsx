@@ -6,6 +6,7 @@ import {
   Flashlight,
   Lamp,
   RectangleHorizontal,
+  RefreshCw,
   Sun,
   Trash2,
   Upload,
@@ -43,6 +44,8 @@ export interface LightingInspectorProps {
   onUpdateLighting: (patch: Partial<ReturnType<typeof useLabStore.getState>['lighting']>) => void;
   onSetRenderTier: (tier: RenderTier) => void;
   onUpdateRenderQuality: (patch: Partial<RenderQualityState>) => void;
+  onRebakeContactShadow: () => void;
+  onRefreshBounceProbe: () => Promise<void>;
   onUploadEnvironment: (file: File) => Promise<void>;
   onClearCustomEnvironment: () => void;
 }
@@ -91,6 +94,8 @@ export function LightingInspector({
   onUpdateLighting,
   onSetRenderTier,
   onUpdateRenderQuality,
+  onRebakeContactShadow,
+  onRefreshBounceProbe,
   onUploadEnvironment,
   onClearCustomEnvironment,
 }: LightingInspectorProps) {
@@ -780,7 +785,156 @@ export function LightingInspector({
               onChange={(backgroundColor) => onUpdateLighting({ backgroundColor })}
             />
           )}
+        </div>
+      </CollapsibleSection>
 
+      {/* 5. Studio Shading & GI (Contact Shadows, GTAO, GI Bounce Probe & Render Tier) */}
+      <CollapsibleSection title="Studio Shading & GI" defaultOpen>
+        <div className="space-y-2">
+          {/* 5a. Real Silhouette Contact Shadow */}
+          <div className="space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#252525] p-2">
+            <label className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-[#e4e4e4]">
+              <span>Real Contact Shadow</span>
+              <input
+                type="checkbox"
+                checked={renderQuality.contactShadow}
+                disabled={renderQuality.tier === 'basic-web'}
+                onChange={(e) => onUpdateRenderQuality({ contactShadow: e.target.checked })}
+                className="h-3.5 w-3.5 accent-[#4772b3]"
+              />
+            </label>
+            {renderQuality.contactShadow && renderQuality.tier !== 'basic-web' && (
+              <div className="space-y-1 pt-1">
+                <PropertyScrubber
+                  label="Opacity"
+                  value={renderQuality.contactShadowOpacity}
+                  min={0.05}
+                  max={1.0}
+                  step={0.02}
+                  precision={2}
+                  defaultValue={0.62}
+                  onChange={(contactShadowOpacity) =>
+                    onUpdateRenderQuality({ contactShadowOpacity })
+                  }
+                />
+                <PropertyScrubber
+                  label="Softness"
+                  value={renderQuality.contactShadowBlur}
+                  min={0.5}
+                  max={5.0}
+                  step={0.1}
+                  precision={1}
+                  defaultValue={2.2}
+                  onChange={(contactShadowBlur) => onUpdateRenderQuality({ contactShadowBlur })}
+                />
+                <PropertyScrubber
+                  label="Reach Height"
+                  value={renderQuality.contactShadowDepth}
+                  min={0.3}
+                  max={4.0}
+                  step={0.1}
+                  precision={1}
+                  unit="m"
+                  defaultValue={1.6}
+                  onChange={(contactShadowDepth) => onUpdateRenderQuality({ contactShadowDepth })}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRebakeContactShadow();
+                    toast.success('Re-captured real silhouette contact shadow');
+                  }}
+                  className="flex h-[21px] w-full items-center justify-center gap-1 rounded-[2px] border border-[#454545] bg-[#333333] text-[10px] text-[#dcdcdc] hover:bg-[#404040]"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>Re-Capture Shadow Silhouette</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 5b. Native GTAO (Crevice & Corner Ambient Occlusion) */}
+          <div className="space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#252525] p-2">
+            <label className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-[#e4e4e4]">
+              <span>Ambient Occlusion (GTAO)</span>
+              <input
+                type="checkbox"
+                checked={renderQuality.gtaoEnabled}
+                disabled={renderQuality.tier !== 'studio-ultra'}
+                onChange={(e) => onUpdateRenderQuality({ gtaoEnabled: e.target.checked })}
+                className="h-3.5 w-3.5 accent-[#4772b3]"
+              />
+            </label>
+            {renderQuality.gtaoEnabled && renderQuality.tier === 'studio-ultra' && (
+              <div className="space-y-1 pt-1">
+                <PropertyScrubber
+                  label="AO Strength"
+                  value={renderQuality.gtaoIntensity}
+                  min={0.1}
+                  max={2.0}
+                  step={0.05}
+                  precision={2}
+                  defaultValue={1.0}
+                  onChange={(gtaoIntensity) => onUpdateRenderQuality({ gtaoIntensity })}
+                />
+                <PropertyScrubber
+                  label="AO Radius"
+                  value={renderQuality.gtaoRadius}
+                  min={0.08}
+                  max={1.2}
+                  step={0.02}
+                  precision={2}
+                  unit="m"
+                  defaultValue={0.35}
+                  onChange={(gtaoRadius) => onUpdateRenderQuality({ gtaoRadius })}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* 5c. On-Demand GI Bounce Probe (Metal Reflections + Diffuse Bounce) */}
+          <div className="space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#252525] p-2">
+            <label className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-[#e4e4e4]">
+              <span>GI Bounce Probe (Metals)</span>
+              <input
+                type="checkbox"
+                checked={renderQuality.bounceProbeEnabled}
+                onChange={(e) => onUpdateRenderQuality({ bounceProbeEnabled: e.target.checked })}
+                className="h-3.5 w-3.5 accent-[#4772b3]"
+              />
+            </label>
+            {renderQuality.bounceProbeEnabled && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-[9.5px] leading-snug text-[#9ea6b3]">
+                  Captures your custom lights, Cyclorama, and Bounce Reflectors into a studio
+                  reflection &amp; diffuse GI probe (works even with Environment = None).
+                </p>
+                <PropertyScrubber
+                  label="Bounce Light"
+                  value={renderQuality.bounceIntensity}
+                  min={0}
+                  max={2.5}
+                  step={0.05}
+                  precision={2}
+                  defaultValue={1.0}
+                  onChange={(bounceIntensity) => onUpdateRenderQuality({ bounceIntensity })}
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onRefreshBounceProbe();
+                    toast.success('Updated GI Bounce Probe from current scene lights & studio');
+                  }}
+                  className="flex h-[22px] w-full items-center justify-center gap-1 rounded-[2px] border border-[#5a84c4] bg-[#4772b3]/85 text-[10px] font-medium text-white hover:bg-[#5483c7]"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>Update GI Bounce Now</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 5d. Web Target Tier Simulator + Optional Bloom */}
           <div className="space-y-1.5 border-t border-[#383838] pt-2">
             <div
               role="group"
@@ -810,17 +964,6 @@ export function LightingInspector({
                 </button>
               ))}
             </div>
-
-            <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#3d3d3d] bg-[#333333] px-2 py-1 text-[11px] text-[#dcdcdc]">
-              <span>Ground Contact Shadow</span>
-              <input
-                type="checkbox"
-                checked={renderQuality.contactShadow}
-                disabled={renderQuality.tier === 'basic-web'}
-                onChange={(e) => onUpdateRenderQuality({ contactShadow: e.target.checked })}
-                className="h-3.5 w-3.5 accent-[#4772b3]"
-              />
-            </label>
 
             <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#3d3d3d] bg-[#333333] px-2 py-1 text-[11px] text-[#dcdcdc]">
               <span>Optional Bloom (Post-FX)</span>

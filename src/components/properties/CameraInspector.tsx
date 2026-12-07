@@ -1,5 +1,4 @@
-import { useRef } from 'react';
-import { Code2, Crosshair, Download, Scan, Upload } from 'lucide-react';
+import { Crosshair, Package, Scan } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
 import type { CameraProjection, CameraViewPreset, NavigationMode } from '@/types/lab';
@@ -14,9 +13,7 @@ export interface CameraInspectorProps {
   onSetNavigationMode: (mode: NavigationMode) => void;
   onFrameSelected: () => void;
   onFrameAll: () => void;
-  onCopyWebsiteSnippet: () => Promise<void>;
-  onDownloadWebsiteConfig: () => void;
-  onImportWebsiteConfig: (file: File) => Promise<void>;
+  onOpenExportStudio: () => void;
 }
 
 const VIEW_BUTTONS: { id: CameraViewPreset; label: string; keyHint?: string }[] = [
@@ -36,13 +33,10 @@ export function CameraInspector({
   onSetNavigationMode,
   onFrameSelected,
   onFrameAll,
-  onCopyWebsiteSnippet,
-  onDownloadWebsiteConfig,
-  onImportWebsiteConfig,
+  onOpenExportStudio,
 }: CameraInspectorProps) {
   const viewport = useLabStore((s) => s.viewport);
   const sceneLightsCount = useLabStore((s) => s.sceneLights.length);
-  const configFileInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div className="space-y-2 p-2">
@@ -177,57 +171,20 @@ export function CameraInspector({
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Website Scene Config (Export / Import)" defaultOpen>
+      <CollapsibleSection title="Website Export" defaultOpen>
         <p className="mb-2 text-[10.5px] leading-snug text-[#9c9c9c]">
-          Exports renderer tone mapping, exposure, IBL rotation, shadows, camera framing, material
-          overrides, and all <strong>{sceneLightsCount} custom studio lights</strong> ready for your
-          production website.
+          Export <strong>High / Mid / Low</strong> GLB tiers, real Contact Shadow PNG,{' '}
+          <code>scene-config.json</code> ({sceneLightsCount} lights), and ready-to-paste Three.js
+          code in one place.
         </p>
-        <input
-          ref={configFileInputRef}
-          type="file"
-          accept=".json"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (!file) return;
-            try {
-              await onImportWebsiteConfig(file);
-              toast.success(`Imported scene config: ${file.name}`);
-            } catch (err) {
-              toast.error(err instanceof Error ? err.message : 'Failed to import scene config');
-            }
-          }}
-          className="hidden"
-        />
-        <div className="space-y-1.5">
-          <button
-            type="button"
-            onClick={onCopyWebsiteSnippet}
-            className="flex h-[25px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#5a84c4] bg-[#4772b3] text-[11px] font-medium text-white hover:bg-[#527fc4]"
-          >
-            <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Copy Three.js Scene Code</span>
-          </button>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={onDownloadWebsiteConfig}
-              className="flex h-[25px] items-center justify-center gap-1 rounded-[3px] border border-[#4a4a4a] bg-[#363636] text-[11px] font-medium text-[#dcdcdc] hover:bg-[#444444]"
-            >
-              <Download className="h-3 w-3" aria-hidden="true" />
-              <span>Save JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => configFileInputRef.current?.click()}
-              className="flex h-[25px] items-center justify-center gap-1 rounded-[3px] border border-[#4a4a4a] bg-[#363636] text-[11px] font-medium text-[#dcdcdc] hover:bg-[#444444]"
-            >
-              <Upload className="h-3 w-3" aria-hidden="true" />
-              <span>Load JSON</span>
-            </button>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenExportStudio}
+          className="flex h-[26px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#5a84c4] bg-[#4772b3] text-[11px] font-semibold text-white hover:bg-[#527fc4]"
+        >
+          <Package className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Open Export Studio</span>
+        </button>
       </CollapsibleSection>
     </div>
   );
