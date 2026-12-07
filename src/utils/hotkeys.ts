@@ -14,6 +14,7 @@ export interface HotkeyHandlers {
   onToggleProjection: () => void;
   onSetViewPreset: (preset: CameraViewPreset) => void;
   onTogglePlay: () => void;
+  onToggleSelectionOverlay: () => void;
   onCycleShading: () => void;
   onHideSelected: () => void;
   onUnhideAll: () => void;
@@ -118,7 +119,12 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
       handlers.onFrameAll();
       return;
     }
-    if (key === 'z' && !e.ctrlKey && !e.metaKey) {
+    if (key === 'z' && e.shiftKey && e.altKey) {
+      e.preventDefault();
+      handlers.onToggleSelectionOverlay();
+      return;
+    }
+    if (key === 'z' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       handlers.onCycleShading();
       return;

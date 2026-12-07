@@ -3,10 +3,12 @@ import {
   Axis3D,
   Box,
   CheckSquare,
+  ChevronDown,
   Crosshair,
   Dot,
   Globe,
   Grid3X3,
+  Layers2,
   Link2,
   Maximize2,
   Minimize2,
@@ -17,10 +19,12 @@ import {
   SquareDashed,
   Video,
 } from 'lucide-react';
+import * as Popover from '@radix-ui/react-popover';
 import { useLabStore } from '@/store/useLabStore';
 import { LIGHTING_PRESETS } from '@/engine/LightingManager';
 import type { EditSelectionMode, ShadingMode } from '@/types/lab';
 import { ToolbarButton } from '@/components/blender/ToolbarButton';
+import { PropertyScrubber } from '@/components/blender/PropertyScrubber';
 import { cn } from '@/utils/cn';
 
 export interface ViewportToolbarProps {
@@ -34,6 +38,8 @@ export interface ViewportToolbarProps {
   onToggleGrid: () => void;
   onToggleAxes: () => void;
   onToggleStats: () => void;
+  onToggleSelectionOverlay: () => void;
+  onSetSelectionOpacity: (opacity: number) => void;
   onToggleProjection: () => void;
   onFrameSelected: () => void;
   onFrameAll: () => void;
@@ -52,6 +58,8 @@ export function ViewportToolbar({
   onToggleGrid,
   onToggleAxes,
   onToggleStats,
+  onToggleSelectionOverlay,
+  onSetSelectionOpacity,
   onToggleProjection,
   onFrameSelected,
   onFrameAll,
@@ -175,6 +183,98 @@ export function ViewportToolbar({
       <div className="flex shrink-0 items-center gap-1.5">
         {extraRightSlot}
         <div role="group" aria-label="Viewport Overlays" className="flex items-center gap-0.5">
+          {/* Blender Show Overlays / Selection Markings Toggle + Opacity Popover */}
+          <div className="flex items-center overflow-hidden rounded-[3px] border border-[#1d1d1d] bg-[#222222]">
+            <ToolbarButton
+              label="Toggle Selection Overlays (Hide/Show Markings)"
+              shortcut="Shift+Alt+Z"
+              isToggle
+              active={viewport.showSelectionOverlay}
+              onClick={onToggleSelectionOverlay}
+              className="rounded-none border-0"
+            >
+              <Layers2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </ToolbarButton>
+
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label="Selection Overlay Settings"
+                  title="Selection Overlay Opacity & Viewport Overlays"
+                  className="flex h-[24px] w-[16px] items-center justify-center border-l border-[#1d1d1d] bg-[#333333] text-[#c8c8c8] hover:bg-[#444444] hover:text-white"
+                >
+                  <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  align="end"
+                  sideOffset={6}
+                  className="z-50 w-[235px] space-y-2 rounded-[4px] border border-[#141414] bg-[#282828] p-2.5 shadow-2xl"
+                >
+                  <div className="border-b border-[#3a3a3a] pb-1 text-[11px] font-semibold text-[#f0f0f0]">
+                    Viewport Overlays
+                  </div>
+
+                  <label className="flex cursor-pointer items-center justify-between text-[11px] text-[#dcdcdc]">
+                    <span>Show Selection Markings</span>
+                    <input
+                      type="checkbox"
+                      checked={viewport.showSelectionOverlay}
+                      onChange={onToggleSelectionOverlay}
+                      className="h-3.5 w-3.5 accent-[#4772b3]"
+                    />
+                  </label>
+
+                  <PropertyScrubber
+                    label="Selection Opacity"
+                    value={viewport.selectionOpacity}
+                    min={0}
+                    max={0.6}
+                    step={0.01}
+                    precision={2}
+                    defaultValue={0.12}
+                    isModified={Math.abs(viewport.selectionOpacity - 0.12) > 0.005}
+                    disabled={!viewport.showSelectionOverlay}
+                    onChange={onSetSelectionOpacity}
+                    onReset={() => onSetSelectionOpacity(0.12)}
+                  />
+
+                  <div className="space-y-1 border-t border-[#383838] pt-1.5 text-[11px]">
+                    <label className="flex cursor-pointer items-center justify-between text-[#cccccc]">
+                      <span>Floor Grid</span>
+                      <input
+                        type="checkbox"
+                        checked={viewport.showGrid}
+                        onChange={onToggleGrid}
+                        className="h-3.5 w-3.5 accent-[#4772b3]"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between text-[#cccccc]">
+                      <span>World Axes</span>
+                      <input
+                        type="checkbox"
+                        checked={viewport.showAxes}
+                        onChange={onToggleAxes}
+                        className="h-3.5 w-3.5 accent-[#4772b3]"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between text-[#cccccc]">
+                      <span>Statistics HUD</span>
+                      <input
+                        type="checkbox"
+                        checked={viewport.showStatsOverlay}
+                        onChange={onToggleStats}
+                        className="h-3.5 w-3.5 accent-[#4772b3]"
+                      />
+                    </label>
+                  </div>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          </div>
+
           <ToolbarButton
             label="Toggle Floor Grid"
             isToggle

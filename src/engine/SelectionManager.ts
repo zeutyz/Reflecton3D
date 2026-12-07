@@ -23,21 +23,26 @@ export class SelectionManager {
 
   // Dedicated overlay kept strictly outside assetRoot so GLB export stays pristine
   private readonly overlayGroup = new THREE.Group();
-  private overlayMesh: THREE.Mesh | THREE.LineSegments | THREE.Box3Helper | null = null;
+  private overlayMesh: THREE.Group | THREE.LineSegments | THREE.Box3Helper | null = null;
+  private overlayVisible = true;
+  private selectionOpacity = 0.12;
 
-  private readonly outlineMaterial = new THREE.MeshBasicMaterial({
+  // Depth-safe translucent tint (never uses scaled BackSide hulls that block the camera lens!)
+  private readonly tintMaterial = new THREE.MeshBasicMaterial({
     color: new THREE.Color('#ff8c1a'),
-    side: THREE.BackSide,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.12,
     depthTest: true,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
   private readonly edgeMaterial = new THREE.LineBasicMaterial({
-    color: new THREE.Color('#e87d0d'),
+    color: new THREE.Color('#ff9c2a'),
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.72,
     depthTest: true,
   });
 
@@ -205,23 +210,41 @@ export class SelectionManager {
     return box.isEmpty() ? null : box;
   }
 
+  public setOverlayVisible(visible: boolean): void {
+    this.overlayVisible = visible;
+    this.overlayGroup.visible = visible;
+  }
+
+  public isOverlayVisible(): boolean {
+    return this.overlayVisible;
+  }
+
+  public setSelectionOpacity(opacity: number): void {
+    const clamped = Math.min(0.6, Math.max(0, opacity));
+    this.selectionOpacity = clamped;
+    this.tintMaterial.opacity = clamped;
+    this.tintMaterial.visible = clamped > 0.002;
+    this.edgeMaterial.opacity = Math.min(0.95, 0.35 + clamped * 1.1);
+  }
+
+  public getSelectionOpacity(): number {
+    return this.selectionOpacity;
+  }
+
   public updateOverlayTransform(): void {
     if (!this.selectedObject || !this.overlayMesh) return;
 
-    const visible = this.isEffectivelyVisible(this.selectedObject);
+    const visible = this.overlayVisible && this.isEffectivelyVisible(this.selectedObject);
     this.overlayMesh.visible = visible;
     if (!visible) return;
 
     if (this.overlayMesh instanceof THREE.Box3Helper) {
       this.selectedObject.updateMatrixWorld(true);
       this.overlayMesh.box.setFromObject(this.selectedObject);
-    } else if (this.overlayMesh instanceof THREE.Mesh || this.overlayMesh instanceof THREE.LineSegments) {
+    } else {
       this.selectedObject.updateMatrixWorld(true);
       this.overlayMesh.matrixAutoUpdate = false;
       this.overlayMesh.matrix.copy(this.selectedObject.matrixWorld);
-      const scale = this.overlayMesh instanceof THREE.Mesh ? 1.03 : 1.0025;
-      const bias = new THREE.Matrix4().makeScale(scale, scale, scale);
-      this.overlayMesh.matrix.multiply(bias);
       this.overlayMesh.matrixWorldNeedsUpdate = true;
     }
   }
@@ -229,12 +252,29 @@ export class SelectionManager {
   private createOverlayForObject(obj: THREE.Object3D): void {
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry && !(obj as THREE.SkinnedMesh).isSkinnedMesh) {
-      // Blender-style orange active object silhouette outline (works on smooth spheres & hard-surface meshes)
-      const outlineMesh = new THREE.Mesh(mesh.geometry, this.outlineMaterial);
-      outlineMesh.name = '__PreviewLab_SelectionOutline';
-      outlineMesh.frustumCulled = false;
-      this.overlayMesh = outlineMesh;
-      this.overlayGroup.add(outlineMesh);
+      const container = new THREE.Group();
+      container.name = '__PreviewLab_SelectionContainer';
+
+      // Subtle translucent surface tint (borrows geometry, does not scale into camera!)
+      const tintMesh = new THREE.Mesh(mesh.geometry, this.tintMaterial);
+      tintMesh.name = '__PreviewLab_SelectionTint';
+      tintMesh.frustumCulled = false;
+      tintMesh.userData.borrowsGeometry = true;
+      container.add(tintMesh);
+
+      // Crisp Blender orange crease edges (fallback to subtle silhouette wireframe if smooth sphere)
+      const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 18);
+      if (edgesGeo.getAttribute('position').count > 0) {
+        const edges = new THREE.LineSegments(edgesGeo, this.edgeMaterial);
+        edges.name = '__PreviewLab_SelectionEdges';
+        edges.frustumCulled = false;
+        container.add(edges);
+      } else {
+        edgesGeo.dispose();
+      }
+
+      this.overlayMesh = container;
+      this.overlayGroup.add(container);
       this.updateOverlayTransform();
       return;
     }
@@ -242,7 +282,7 @@ export class SelectionManager {
     obj.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(obj);
     if (!box.isEmpty()) {
-      const helper = new THREE.Box3Helper(box, new THREE.Color('#e87d0d'));
+      const helper = new THREE.Box3Helper(box, new THREE.Color('#ff9c2a'));
       helper.name = '__PreviewLab_SelectionBox';
       this.overlayMesh = helper;
       this.overlayGroup.add(helper);
@@ -265,14 +305,19 @@ export class SelectionManager {
       this.overlayMesh.dispose();
     } else if (this.overlayMesh instanceof THREE.LineSegments) {
       this.overlayMesh.geometry.dispose();
+    } else if (this.overlayMesh instanceof THREE.Group) {
+      this.overlayMesh.children.forEach((child) => {
+        if (child instanceof THREE.LineSegments) {
+          child.geometry.dispose();
+        }
+      });
     }
-    // Note: outlineMesh borrows the original mesh's geometry so we do NOT dispose it!
     this.overlayMesh = null;
   }
 
   public dispose(): void {
     this.disposeOverlayMesh();
-    this.outlineMaterial.dispose();
+    this.tintMaterial.dispose();
     this.edgeMaterial.dispose();
     this.scene.remove(this.overlayGroup);
   }

@@ -175,6 +175,8 @@ export interface ViewportSettings {
   showGrid: boolean;
   showAxes: boolean;
   showStatsOverlay: boolean;
+  showSelectionOverlay: boolean;
+  selectionOpacity: number; // 0..0.6 (default 0.12 - near transparent)
   navigationMode: NavigationMode;
   projection: CameraProjection;
   fov: number;

@@ -100,6 +100,8 @@ export const INITIAL_VIEWPORT: ViewportSettings = {
   showGrid: true,
   showAxes: true,
   showStatsOverlay: true,
+  showSelectionOverlay: true,
+  selectionOpacity: 0.12,
   navigationMode: 'blender',
   projection: 'perspective',
   fov: 45,

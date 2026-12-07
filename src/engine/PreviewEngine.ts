@@ -361,6 +361,19 @@ export class PreviewEngine {
     useLabStore.getState().setViewport({ showStatsOverlay: show });
   }
 
+  public setShowSelectionOverlay(show: boolean): void {
+    this.selectionManager.setOverlayVisible(show);
+    this.editModeManager.setOverlayVisible(show);
+    useLabStore.getState().setViewport({ showSelectionOverlay: show });
+  }
+
+  public setSelectionOpacity(opacity: number): void {
+    const clamped = Math.min(0.6, Math.max(0, opacity));
+    this.selectionManager.setSelectionOpacity(clamped);
+    this.editModeManager.setSelectionOpacity(clamped);
+    useLabStore.getState().setViewport({ selectionOpacity: clamped });
+  }
+
   // --- Lighting & World Actions ---
   public selectLightingPreset(preset: LightingPresetId): void {
     const next = this.lightingManager.applyPreset(preset, true);

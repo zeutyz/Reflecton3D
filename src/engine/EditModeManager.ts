@@ -44,6 +44,9 @@ export class EditModeManager {
   private wireframeOverlay: THREE.LineSegments | null = null;
   private pointsOverlay: THREE.Points | null = null;
   private faceHighlightOverlay: THREE.Mesh | null = null;
+  private selectedEdgesOverlay: THREE.LineSegments | null = null;
+  private overlayVisible = true;
+  private selectionOpacity = 0.12;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
@@ -51,29 +54,37 @@ export class EditModeManager {
   private readonly wireMat = new THREE.LineBasicMaterial({
     color: new THREE.Color('#14171f'),
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.42,
     depthTest: true,
   });
 
   private readonly pointsMat = new THREE.PointsMaterial({
-    size: 7,
+    size: 6,
     sizeAttenuation: false,
     vertexColors: true,
     depthTest: true,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.9,
   });
 
+  // Near-transparent Blender face tint so underlying PBR material remains clearly visible
   private readonly faceHighlightMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color('#ff8c1a'),
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.12,
     side: THREE.DoubleSide,
     depthTest: true,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  private readonly selectedEdgeMat = new THREE.LineBasicMaterial({
+    color: new THREE.Color('#ff9c2a'),
+    transparent: true,
+    opacity: 0.72,
+    depthTest: true,
   });
 
   constructor(scene: THREE.Scene) {
@@ -560,6 +571,27 @@ export class EditModeManager {
     };
   }
 
+  public setOverlayVisible(visible: boolean): void {
+    this.overlayVisible = visible;
+    this.overlayGroup.visible = visible;
+  }
+
+  public isOverlayVisible(): boolean {
+    return this.overlayVisible;
+  }
+
+  public setSelectionOpacity(opacity: number): void {
+    const clamped = Math.min(0.6, Math.max(0, opacity));
+    this.selectionOpacity = clamped;
+    this.faceHighlightMat.opacity = clamped;
+    this.faceHighlightMat.visible = clamped > 0.002;
+    this.selectedEdgeMat.opacity = Math.min(0.95, 0.35 + clamped * 1.1);
+  }
+
+  public getSelectionOpacity(): number {
+    return this.selectionOpacity;
+  }
+
   public syncTransform(): void {
     if (!this.activeMesh) return;
     this.activeMesh.updateMatrixWorld(true);
@@ -693,12 +725,18 @@ export class EditModeManager {
     this.pointsOverlay.visible = this.selectionMode === 'vertex';
     this.overlayGroup.add(this.pointsOverlay);
 
-    // 3. Selected Faces Highlight Overlay
+    // 3. Selected Faces Highlight Overlay + Crisp Orange Edge Border
     const faceGeo = new THREE.BufferGeometry();
     this.faceHighlightOverlay = new THREE.Mesh(faceGeo, this.faceHighlightMat);
     this.faceHighlightOverlay.frustumCulled = false;
     this.overlayGroup.add(this.faceHighlightOverlay);
 
+    const selEdgeGeo = new THREE.BufferGeometry();
+    this.selectedEdgesOverlay = new THREE.LineSegments(selEdgeGeo, this.selectedEdgeMat);
+    this.selectedEdgesOverlay.frustumCulled = false;
+    this.overlayGroup.add(this.selectedEdgesOverlay);
+
+    this.overlayGroup.visible = this.overlayVisible;
     this.syncTransform();
     this.refreshVisualHighlights();
   }
@@ -717,7 +755,7 @@ export class EditModeManager {
       colorAttr.needsUpdate = true;
     }
 
-    // Update orange highlighted faces overlay (shows exact faces that will receive Assign!)
+    // Update near-transparent orange highlighted faces + crisp edge border overlay
     if (this.faceHighlightOverlay && this.activeMesh) {
       const pos = this.activeMesh.geometry.getAttribute('position');
       const highlightFaces = this.getAssignableFaceIndices();
@@ -739,7 +777,15 @@ export class EditModeManager {
         nextGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       }
       this.faceHighlightOverlay.geometry = nextGeo;
-      this.faceHighlightOverlay.visible = highlightFaces.size > 0;
+      this.faceHighlightOverlay.visible = highlightFaces.size > 0 && this.selectionOpacity > 0.002;
+
+      if (this.selectedEdgesOverlay) {
+        this.selectedEdgesOverlay.geometry.dispose();
+        const edgeGeo =
+          positions.length > 0 ? new THREE.EdgesGeometry(nextGeo, 1) : new THREE.BufferGeometry();
+        this.selectedEdgesOverlay.geometry = edgeGeo;
+        this.selectedEdgesOverlay.visible = highlightFaces.size > 0;
+      }
     }
   }
 
@@ -759,6 +805,11 @@ export class EditModeManager {
       this.faceHighlightOverlay.geometry.dispose();
       this.faceHighlightOverlay = null;
     }
+    if (this.selectedEdgesOverlay) {
+      this.overlayGroup.remove(this.selectedEdgesOverlay);
+      this.selectedEdgesOverlay.geometry.dispose();
+      this.selectedEdgesOverlay = null;
+    }
   }
 
   public dispose(): void {
@@ -766,6 +817,7 @@ export class EditModeManager {
     this.wireMat.dispose();
     this.pointsMat.dispose();
     this.faceHighlightMat.dispose();
+    this.selectedEdgeMat.dispose();
     this.scene.remove(this.overlayGroup);
   }
 }

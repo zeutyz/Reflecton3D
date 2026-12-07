@@ -67,6 +67,8 @@ export function App() {
       onToggleProjection: () => engine.toggleProjection(),
       onSetViewPreset: (preset) => engine.setViewPreset(preset),
       onTogglePlay: () => engine.toggleAnimationPlay(),
+      onToggleSelectionOverlay: () =>
+        engine.setShowSelectionOverlay(!useLabStore.getState().viewport.showSelectionOverlay),
       onCycleShading: () => engine.cycleShadingMode(),
       onHideSelected: () => engine.hideSelectedObject(),
       onUnhideAll: () => engine.unhideAllObjects(),
@@ -248,6 +250,12 @@ export function App() {
                 !useLabStore.getState().viewport.showStatsOverlay,
               )
             }
+            onToggleSelectionOverlay={() =>
+              engineRef.current?.setShowSelectionOverlay(
+                !useLabStore.getState().viewport.showSelectionOverlay,
+              )
+            }
+            onSetSelectionOpacity={(val) => engineRef.current?.setSelectionOpacity(val)}
             onToggleProjection={() => engineRef.current?.toggleProjection()}
             onFrameSelected={() => engineRef.current?.frameSelected()}
             onFrameAll={() => engineRef.current?.frameAll()}

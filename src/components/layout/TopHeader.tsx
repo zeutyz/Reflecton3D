@@ -48,6 +48,7 @@ const SHORTCUTS: [string, string][] = [
   ['1 / 3 / 7 (+Ctrl)', 'Front / Right / Top (Object Mode)'],
   ['5', 'Toggle Perspective / Orthographic'],
   ['Z', 'Cycle Shading (Rendered / Solid / Wire)'],
+  ['Shift + Alt + Z', 'Toggle Selection Overlays'],
   ['H / Alt+H', 'Hide Selected / Unhide All'],
   ['Space', 'Play / Pause Animation'],
   ['Shift + Drag Field', '10× Fine Scrubber Precision'],
