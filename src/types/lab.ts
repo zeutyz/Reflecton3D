@@ -1,0 +1,191 @@
+export type LightingPresetId =
+  | 'studio-soft'
+  | 'studio-high-contrast'
+  | 'outdoor'
+  | 'neutral'
+  | 'dark-studio';
+
+export type ToneMappingMode =
+  | 'ACESFilmic'
+  | 'AgX'
+  | 'Neutral'
+  | 'Reinhard'
+  | 'Cineon'
+  | 'Linear';
+
+export type BackgroundMode = 'environment' | 'solid' | 'transparent';
+
+export type ShadingMode = 'rendered' | 'solid' | 'wireframe';
+
+export type NavigationMode = 'blender' | 'orbit';
+
+export type CameraProjection = 'perspective' | 'orthographic';
+
+export type CameraViewPreset = 'front' | 'back' | 'right' | 'left' | 'top' | 'bottom' | 'iso';
+
+export type LoopMode = 'repeat' | 'once' | 'pingpong';
+
+export type PropertiesTabId = 'material' | 'world' | 'camera' | 'diagnostics';
+
+export type SceneNodeKind =
+  | 'Scene'
+  | 'Group'
+  | 'Mesh'
+  | 'SkinnedMesh'
+  | 'Bone'
+  | 'Light'
+  | 'Camera'
+  | 'Object3D';
+
+export interface SceneNodeInfo {
+  uuid: string;
+  name: string;
+  kind: SceneNodeKind;
+  visible: boolean;
+  materialUuids: string[];
+  hasModifiedMaterial: boolean;
+  children: SceneNodeInfo[];
+}
+
+export interface MaterialEditableValues {
+  baseColor: string; // #rrggbb sRGB
+  metalness: number; // 0..1
+  roughness: number; // 0..1
+  normalScale: number; // 0..3
+  emissive: string; // #rrggbb sRGB
+  emissiveIntensity: number; // 0..5
+  opacity: number; // 0..1
+  transmission: number; // 0..1 (MeshPhysicalMaterial)
+  ior: number; // 1.0..2.333 (MeshPhysicalMaterial)
+  thickness: number; // 0..5 (MeshPhysicalMaterial)
+  clearcoat: number; // 0..1 (MeshPhysicalMaterial)
+  clearcoatRoughness: number; // 0..1 (MeshPhysicalMaterial)
+}
+
+export interface MaterialInfo {
+  uuid: string;
+  name: string;
+  type: string;
+  isPhysical: boolean;
+  wasUpgradedToPhysical: boolean;
+  hasNormalMap: boolean;
+  hasColorMap: boolean;
+  hasRoughnessMap: boolean;
+  hasMetalnessMap: boolean;
+  hasEmissiveMap: boolean;
+  meshUuids: string[];
+  values: MaterialEditableValues;
+  originalValues: MaterialEditableValues;
+  modifiedKeys: (keyof MaterialEditableValues)[];
+}
+
+export interface MaterialDiffEntry {
+  materialName: string;
+  materialType: string;
+  upgradedToPhysical: boolean;
+  changes: Record<string, { original: string | number; current: string | number }>;
+}
+
+export interface LightingState {
+  preset: LightingPresetId;
+  customEnvName: string | null;
+  environmentIntensity: number; // 0..3
+  lightIntensity: number; // 0..4
+  exposure: number; // 0.1..3
+  toneMapping: ToneMappingMode;
+  envRotation: number; // 0..360 degrees
+  backgroundMode: BackgroundMode;
+  backgroundColor: string; // #rrggbb
+}
+
+export interface ViewportSettings {
+  shading: ShadingMode;
+  showGrid: boolean;
+  showAxes: boolean;
+  showStatsOverlay: boolean;
+  navigationMode: NavigationMode;
+  projection: CameraProjection;
+  fov: number;
+  isFullscreen: boolean;
+}
+
+export interface AnimationClipInfo {
+  index: number;
+  name: string;
+  duration: number;
+  trackCount: number;
+  estimatedFps: number | null;
+}
+
+export interface AnimationState {
+  clips: AnimationClipInfo[];
+  activeClipIndex: number | null;
+  isPlaying: boolean;
+  speed: number; // 0.25 | 0.5 | 1 | 2
+  loopMode: LoopMode;
+  currentTime: number;
+  duration: number;
+}
+
+export interface TextureDiagnosticInfo {
+  name: string;
+  width: number;
+  height: number;
+  estimatedBytes: number;
+  isCompressed: boolean;
+}
+
+export interface GltfMetadata {
+  assetName: string;
+  sourceType: 'demo' | 'glb' | 'gltf';
+  fileSizeBytes: number;
+  generator: string | null;
+  version: string | null;
+  copyright: string | null;
+  extensionsUsed: string[];
+  extensionsRequired: string[];
+}
+
+export interface DiagnosticsStaticReport {
+  triangles: number;
+  vertices: number;
+  objects: number;
+  meshes: number;
+  materials: number;
+  textures: number;
+  animations: number;
+  fileSizeBytes: number;
+  estimatedTextureMemoryBytes: number;
+  textureList: TextureDiagnosticInfo[];
+  metadata: GltfMetadata;
+}
+
+export interface DiagnosticsRuntimeTelemetry {
+  fps: number;
+  frameTimeMs: number;
+  drawCalls: number;
+  renderedTriangles: number;
+  geometriesInMemory: number;
+  texturesInMemory: number;
+}
+
+export interface CameraSnapshot {
+  projection: CameraProjection;
+  fov: number;
+  position: [number, number, number];
+  target: [number, number, number];
+}
+
+export interface WebsiteExportConfig {
+  schemaVersion: '1.0';
+  exportedAt: string;
+  asset: string;
+  renderer: {
+    toneMapping: ToneMappingMode;
+    toneMappingExposure: number;
+    outputColorSpace: 'srgb';
+  };
+  lighting: LightingState;
+  camera: CameraSnapshot;
+  materialOverrides: MaterialDiffEntry[];
+}

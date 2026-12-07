@@ -1,0 +1,162 @@
+import { create } from 'zustand';
+import type {
+  AnimationState,
+  DiagnosticsRuntimeTelemetry,
+  DiagnosticsStaticReport,
+  LightingState,
+  MaterialInfo,
+  PropertiesTabId,
+  SceneNodeInfo,
+  ViewportSettings,
+} from '@/types/lab';
+
+export interface LabStoreState {
+  // Asset & scene tree
+  isLoading: boolean;
+  loadError: string | null;
+  sceneTree: SceneNodeInfo[];
+  selectedObjectUuid: string | null;
+  selectedMaterialUuid: string | null;
+  materials: MaterialInfo[];
+  isComparingOriginal: boolean;
+
+  // Lighting & environment
+  lighting: LightingState;
+
+  // Viewport
+  viewport: ViewportSettings;
+  activePropertiesTab: PropertiesTabId;
+  showRightDock: boolean;
+  showTimelineDock: boolean;
+
+  // Animation
+  animation: AnimationState;
+
+  // Diagnostics
+  diagnosticsStatic: DiagnosticsStaticReport | null;
+  diagnosticsRuntime: DiagnosticsRuntimeTelemetry;
+
+  // Mutators called by engine / UI
+  setLoading: (loading: boolean, error?: string | null) => void;
+  setSceneSnapshot: (payload: {
+    sceneTree: SceneNodeInfo[];
+    materials: MaterialInfo[];
+    diagnosticsStatic: DiagnosticsStaticReport;
+    animation: AnimationState;
+    selectedObjectUuid?: string | null;
+    selectedMaterialUuid?: string | null;
+  }) => void;
+  setSceneTree: (tree: SceneNodeInfo[]) => void;
+  setMaterials: (materials: MaterialInfo[]) => void;
+  setSelection: (objectUuid: string | null, materialUuid?: string | null) => void;
+  setSelectedMaterialUuid: (materialUuid: string | null) => void;
+  setComparingOriginal: (comparing: boolean) => void;
+  setLighting: (patch: Partial<LightingState>) => void;
+  setViewport: (patch: Partial<ViewportSettings>) => void;
+  setActivePropertiesTab: (tab: PropertiesTabId) => void;
+  setShowRightDock: (show: boolean) => void;
+  setShowTimelineDock: (show: boolean) => void;
+  setAnimation: (patch: Partial<AnimationState>) => void;
+  setDiagnosticsRuntime: (telemetry: DiagnosticsRuntimeTelemetry) => void;
+}
+
+export const INITIAL_LIGHTING: LightingState = {
+  preset: 'studio-soft',
+  customEnvName: null,
+  environmentIntensity: 1.0,
+  lightIntensity: 1.2,
+  exposure: 1.0,
+  toneMapping: 'ACESFilmic',
+  envRotation: 0,
+  backgroundMode: 'environment',
+  backgroundColor: '#1d1d1d',
+};
+
+export const INITIAL_VIEWPORT: ViewportSettings = {
+  shading: 'rendered',
+  showGrid: true,
+  showAxes: true,
+  showStatsOverlay: true,
+  navigationMode: 'blender',
+  projection: 'perspective',
+  fov: 45,
+  isFullscreen: false,
+};
+
+export const INITIAL_ANIMATION: AnimationState = {
+  clips: [],
+  activeClipIndex: null,
+  isPlaying: false,
+  speed: 1,
+  loopMode: 'repeat',
+  currentTime: 0,
+  duration: 0,
+};
+
+export const INITIAL_RUNTIME: DiagnosticsRuntimeTelemetry = {
+  fps: 60,
+  frameTimeMs: 16.6,
+  drawCalls: 0,
+  renderedTriangles: 0,
+  geometriesInMemory: 0,
+  texturesInMemory: 0,
+};
+
+export const useLabStore = create<LabStoreState>((set) => ({
+  isLoading: false,
+  loadError: null,
+  sceneTree: [],
+  selectedObjectUuid: null,
+  selectedMaterialUuid: null,
+  materials: [],
+  isComparingOriginal: false,
+
+  lighting: INITIAL_LIGHTING,
+  viewport: INITIAL_VIEWPORT,
+  activePropertiesTab: 'material',
+  showRightDock: true,
+  showTimelineDock: true,
+  animation: INITIAL_ANIMATION,
+  diagnosticsStatic: null,
+  diagnosticsRuntime: INITIAL_RUNTIME,
+
+  setLoading: (isLoading, loadError = null) => set({ isLoading, loadError }),
+
+  setSceneSnapshot: ({
+    sceneTree,
+    materials,
+    diagnosticsStatic,
+    animation,
+    selectedObjectUuid = null,
+    selectedMaterialUuid = null,
+  }) =>
+    set({
+      sceneTree,
+      materials,
+      diagnosticsStatic,
+      animation,
+      selectedObjectUuid,
+      selectedMaterialUuid: selectedMaterialUuid ?? materials[0]?.uuid ?? null,
+      isComparingOriginal: false,
+      isLoading: false,
+      loadError: null,
+    }),
+
+  setSceneTree: (sceneTree) => set({ sceneTree }),
+  setMaterials: (materials) => set({ materials }),
+  setSelection: (selectedObjectUuid, selectedMaterialUuid) =>
+    set((state) => ({
+      selectedObjectUuid,
+      selectedMaterialUuid:
+        selectedMaterialUuid !== undefined ? selectedMaterialUuid : state.selectedMaterialUuid,
+    })),
+  setSelectedMaterialUuid: (selectedMaterialUuid) => set({ selectedMaterialUuid }),
+  setComparingOriginal: (isComparingOriginal) => set({ isComparingOriginal }),
+  setLighting: (patch) => set((state) => ({ lighting: { ...state.lighting, ...patch } })),
+  setViewport: (patch) => set((state) => ({ viewport: { ...state.viewport, ...patch } })),
+  setActivePropertiesTab: (activePropertiesTab) => set({ activePropertiesTab }),
+  setShowRightDock: (showRightDock) => set({ showRightDock }),
+  setShowTimelineDock: (showTimelineDock) => set({ showTimelineDock }),
+  setAnimation: (patch) => set((state) => ({ animation: { ...state.animation, ...patch } })),
+  setDiagnosticsRuntime: (diagnosticsRuntime) => set({ diagnosticsRuntime }),
+}));

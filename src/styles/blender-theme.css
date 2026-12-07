@@ -1,0 +1,171 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+
+  /* Blender 4.x Dark Palette */
+  --bl-bg-window: #161616;
+  --bl-bg-viewport: #1d1d1d;
+  --bl-bg-editor: #282828;
+  --bl-bg-header: #303030;
+  --bl-bg-panel: #2b2b2b;
+  --bl-bg-panel-header: #323232;
+  --bl-bg-input: #3d3d3d;
+  --bl-bg-input-hover: #494949;
+  --bl-bg-input-active: #232323;
+  --bl-bg-row-alt: #242424;
+
+  --bl-border-outer: #111111;
+  --bl-border-subtle: #383838;
+  --bl-border-input: #4a4a4a;
+
+  --bl-text-primary: #e5e5e5;
+  --bl-text-secondary: #b0b0b0;
+  --bl-text-muted: #828282;
+
+  --bl-accent-blue: #4772b3;
+  --bl-accent-blue-hover: #5685cc;
+  --bl-accent-orange: #e87d0d;
+  --bl-accent-orange-soft: rgba(232, 125, 13, 0.22);
+  --bl-accent-modified: #e0a629;
+  --bl-accent-green: #4fb36a;
+  --bl-accent-red: #d9534f;
+
+  --bl-radius-sm: 3px;
+  --bl-radius-md: 4px;
+
+  --bl-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --bl-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Scrollbar contrast tokens (WCAG 1.4.11 >= 3:1 thumb vs track) */
+  --scrollbar-thumb: #686868;
+  --scrollbar-track: #1f1f1f;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bl-bg-window);
+  color: var(--bl-text-primary);
+  font-family: var(--bl-font-sans);
+  font-size: 12px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+code,
+pre {
+  user-select: text;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-tech {
+  font-family: var(--bl-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Transparent checkerboard for BackgroundMode === 'transparent' */
+.viewport-checkerboard {
+  background-color: #242424;
+  background-image:
+    linear-gradient(45deg, #323232 25%, transparent 25%),
+    linear-gradient(-45deg, #323232 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #323232 75%),
+    linear-gradient(-45deg, transparent 75%, #323232 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* Dense inspector containment to prevent global layout reflows during scrubbing */
+.bl-panel-contain {
+  contain: layout style paint;
+}
+
+/* Accessible focus ring */
+:focus-visible {
+  outline: 1.5px solid var(--bl-accent-blue-hover);
+  outline-offset: 1px;
+}
+
+/* Standard custom scrollbar with WebKit fallback per Modern Web Guidance */
+.bl-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .bl-scroll {
+    scrollbar-width: auto;
+  }
+
+  .bl-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .bl-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
+  }
+
+  .bl-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Splitter handle hover affordance */
+.bl-splitter-v {
+  width: 4px;
+  cursor: col-resize;
+  background-color: var(--bl-border-outer);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.bl-splitter-h {
+  height: 4px;
+  cursor: row-resize;
+  background-color: var(--bl-border-outer);
+  flex-shrink: 0;
+  position: relative;
+}
+
+@media (hover: hover) {
+  .bl-splitter-v:hover,
+  .bl-splitter-h:hover {
+    background-color: var(--bl-accent-blue);
+  }
+}
+
+/* Blender region box */
+.bl-area {
+  background-color: var(--bl-bg-editor);
+  border-radius: var(--bl-radius-md);
+  border: 1px solid var(--bl-border-outer);
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
