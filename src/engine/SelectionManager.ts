@@ -23,12 +23,21 @@ export class SelectionManager {
 
   // Dedicated overlay kept strictly outside assetRoot so GLB export stays pristine
   private readonly overlayGroup = new THREE.Group();
-  private overlayMesh: THREE.LineSegments | THREE.Box3Helper | null = null;
+  private overlayMesh: THREE.Mesh | THREE.LineSegments | THREE.Box3Helper | null = null;
+
+  private readonly outlineMaterial = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#ff8c1a'),
+    side: THREE.BackSide,
+    transparent: true,
+    opacity: 0.92,
+    depthTest: true,
+    depthWrite: false,
+  });
 
   private readonly edgeMaterial = new THREE.LineBasicMaterial({
     color: new THREE.Color('#e87d0d'),
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.85,
     depthTest: true,
   });
 
@@ -206,12 +215,12 @@ export class SelectionManager {
     if (this.overlayMesh instanceof THREE.Box3Helper) {
       this.selectedObject.updateMatrixWorld(true);
       this.overlayMesh.box.setFromObject(this.selectedObject);
-    } else if (this.overlayMesh instanceof THREE.LineSegments) {
+    } else if (this.overlayMesh instanceof THREE.Mesh || this.overlayMesh instanceof THREE.LineSegments) {
       this.selectedObject.updateMatrixWorld(true);
       this.overlayMesh.matrixAutoUpdate = false;
       this.overlayMesh.matrix.copy(this.selectedObject.matrixWorld);
-      // Slight uniform scale bias avoids z-fighting on sharp edges
-      const bias = new THREE.Matrix4().makeScale(1.0025, 1.0025, 1.0025);
+      const scale = this.overlayMesh instanceof THREE.Mesh ? 1.03 : 1.0025;
+      const bias = new THREE.Matrix4().makeScale(scale, scale, scale);
       this.overlayMesh.matrix.multiply(bias);
       this.overlayMesh.matrixWorldNeedsUpdate = true;
     }
@@ -220,12 +229,12 @@ export class SelectionManager {
   private createOverlayForObject(obj: THREE.Object3D): void {
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry && !(obj as THREE.SkinnedMesh).isSkinnedMesh) {
-      const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 24);
-      const line = new THREE.LineSegments(edgesGeo, this.edgeMaterial);
-      line.name = '__PreviewLab_SelectionEdges';
-      line.frustumCulled = false;
-      this.overlayMesh = line;
-      this.overlayGroup.add(line);
+      // Blender-style orange active object silhouette outline (works on smooth spheres & hard-surface meshes)
+      const outlineMesh = new THREE.Mesh(mesh.geometry, this.outlineMaterial);
+      outlineMesh.name = '__PreviewLab_SelectionOutline';
+      outlineMesh.frustumCulled = false;
+      this.overlayMesh = outlineMesh;
+      this.overlayGroup.add(outlineMesh);
       this.updateOverlayTransform();
       return;
     }
@@ -257,11 +266,13 @@ export class SelectionManager {
     } else if (this.overlayMesh instanceof THREE.LineSegments) {
       this.overlayMesh.geometry.dispose();
     }
+    // Note: outlineMesh borrows the original mesh's geometry so we do NOT dispose it!
     this.overlayMesh = null;
   }
 
   public dispose(): void {
     this.disposeOverlayMesh();
+    this.outlineMaterial.dispose();
     this.edgeMaterial.dispose();
     this.scene.remove(this.overlayGroup);
   }
