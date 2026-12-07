@@ -30,6 +30,26 @@ export interface LightingPresetMeta {
 }
 
 export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetMeta> = {
+  none: {
+    id: 'none',
+    label: 'None (Manual)',
+    description: 'No environment IBL or hidden fill — light 100% manually with custom scene lights',
+    previewGradient: 'linear-gradient(135deg, #1a1b1e 0%, #111214 55%, #08080a 100%)',
+    defaultExposure: 1.0,
+    defaultBgColor: '#18191c',
+    keyColor: '#ffffff',
+    keyIntensity: 0,
+    keyPosition: [5, 7, 5],
+    fillColor: '#ffffff',
+    fillIntensity: 0,
+    fillPosition: [-6, 4, 3],
+    rimColor: '#ffffff',
+    rimIntensity: 0,
+    rimPosition: [0, 5, -6],
+    hemiSky: '#000000',
+    hemiGround: '#000000',
+    hemiIntensity: 0,
+  },
   'studio-soft': {
     id: 'studio-soft',
     label: 'Studio Soft',
@@ -186,14 +206,15 @@ function buildProceduralEnvScene(preset: LightingPresetId): THREE.Scene {
     skyTex.colorSpace = THREE.SRGBColorSpace;
     domeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
   } else {
-    const domeColors: Record<Exclude<LightingPresetId, 'outdoor'>, string> = {
+    const domeColors: Record<Exclude<LightingPresetId, 'outdoor' | 'none'>, string> = {
       'studio-soft': '#2b2e35',
       'studio-high-contrast': '#0d0e11',
       neutral: '#585858',
       'dark-studio': '#090a0d',
     };
+    const key = preset === 'none' ? 'dark-studio' : preset;
     domeMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(domeColors[preset]),
+      color: new THREE.Color(domeColors[key]),
       side: THREE.BackSide,
     });
   }
@@ -262,6 +283,7 @@ export class LightingManager {
   private readonly presetCache = new Map<LightingPresetId, THREE.WebGLRenderTarget>();
   private customEnvRenderTarget: THREE.WebGLRenderTarget | null = null;
   private activeEnvTexture: THREE.Texture | null = null;
+  private externalEnvOverride: THREE.Texture | null = null;
 
   private state: LightingState;
 
@@ -311,23 +333,32 @@ export class LightingManager {
       this.state.backgroundColor = meta.defaultBgColor;
     }
 
-    // Release custom HDR/EXR if switching back to procedural preset
+    // Release custom HDR/EXR if switching back to procedural preset or None
     if (this.customEnvRenderTarget) {
       this.customEnvRenderTarget.dispose();
       this.customEnvRenderTarget = null;
     }
 
-    // Build & cache PMREM environment texture for instant switching
-    let rt = this.presetCache.get(presetId);
-    if (!rt) {
-      const envScene = buildProceduralEnvScene(presetId);
-      rt = this.pmremGenerator.fromScene(envScene, 0.035);
-      disposeEnvScene(envScene);
-      this.presetCache.set(presetId, rt);
-    }
+    if (presetId === 'none') {
+      // Completely disable World IBL so user can light 100% manually on a solid/transparent backdrop
+      this.activeEnvTexture = null;
+      if (this.state.backgroundMode === 'environment') {
+        this.state.backgroundMode = 'solid';
+      }
+      this.scene.environment = this.externalEnvOverride;
+    } else {
+      // Build & cache PMREM environment texture for instant switching
+      let rt = this.presetCache.get(presetId);
+      if (!rt) {
+        const envScene = buildProceduralEnvScene(presetId);
+        rt = this.pmremGenerator.fromScene(envScene, 0.035);
+        disposeEnvScene(envScene);
+        this.presetCache.set(presetId, rt);
+      }
 
-    this.activeEnvTexture = rt.texture;
-    this.scene.environment = this.activeEnvTexture;
+      this.activeEnvTexture = rt.texture;
+      this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
+    }
 
     this.keyLight.color.set(meta.keyColor);
     this.keyLight.position.set(...meta.keyPosition);
@@ -370,7 +401,7 @@ export class LightingManager {
       }
       this.customEnvRenderTarget = nextRt;
       this.activeEnvTexture = nextRt.texture;
-      this.scene.environment = this.activeEnvTexture;
+      this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
       this.state.customEnvName = file.name;
 
       this.applyEnvRotation();
@@ -398,16 +429,33 @@ export class LightingManager {
     return this.updateSettings({ backgroundMode: mode });
   }
 
+  /**
+   * Allows SceneBounceProbe to inject a dynamically captured studio PMREM cubemap
+   * (e.g. reflecting custom lights, cyclorama, and bounce cards onto metal products).
+   * Pass null to restore the standard World IBL preset (or null when preset === 'none').
+   */
+  public setExternalEnvironmentOverride(envTexture: THREE.Texture | null): void {
+    this.externalEnvOverride = envTexture;
+    this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
+    this.applyLightIntensities();
+  }
+
+  public getBaseEnvironmentTexture(): THREE.Texture | null {
+    return this.activeEnvTexture;
+  }
+
   private applyLightIntensities(): void {
     const meta = LIGHTING_PRESETS[this.state.preset];
-    const scale = this.state.presetRigEnabled ? this.state.lightIntensity : 0;
-    this.lightRigGroup.visible = this.state.presetRigEnabled;
+    const hasPresetLights = this.state.preset !== 'none' && this.state.presetRigEnabled;
+    const scale = hasPresetLights ? this.state.lightIntensity : 0;
+    this.lightRigGroup.visible = hasPresetLights;
     this.keyLight.intensity = meta.keyIntensity * scale;
-    this.keyLight.castShadow = this.state.presetRigEnabled && this.state.shadowsEnabled;
+    this.keyLight.castShadow = hasPresetLights && this.state.shadowsEnabled;
     this.fillLight.intensity = meta.fillIntensity * scale;
     this.rimLight.intensity = meta.rimIntensity * scale;
     this.hemiLight.intensity = meta.hemiIntensity * scale;
-    this.scene.environmentIntensity = this.state.environmentIntensity;
+    this.scene.environmentIntensity =
+      this.state.preset === 'none' && !this.externalEnvOverride ? 0 : this.state.environmentIntensity;
   }
 
   private applyEnvRotation(): void {
@@ -425,7 +473,7 @@ export class LightingManager {
     if (this.state.backgroundMode === 'transparent') {
       this.scene.background = null;
       this.renderer.setClearColor(0x000000, 0);
-    } else if (this.state.backgroundMode === 'solid') {
+    } else if (this.state.backgroundMode === 'solid' || !this.activeEnvTexture) {
       this.scene.background = new THREE.Color(this.state.backgroundColor);
       this.renderer.setClearColor(this.state.backgroundColor, 1);
     } else {

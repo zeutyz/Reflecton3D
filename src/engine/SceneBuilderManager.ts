@@ -438,6 +438,17 @@ export class SceneBuilderManager {
       defaultColor = '#3c4048';
       defaultRough = 0.45;
       defaultMetal = 0.1;
+    } else if (kind === 'bounce-card') {
+      // Photographic white studio bounce card / reflector panel (essential for metallic reflections & GI bounce)
+      geo = new THREE.PlaneGeometry(2.6, 3.2);
+      defaultName = this.nextName('Bounce_Reflector');
+      defaultPos = [-3.2, 1.65, 0.8];
+      defaultRotDeg = [0, 72, 0];
+      defaultColor = '#f4f6fa';
+      defaultRough = 0.92;
+      defaultMetal = 0.0;
+      defaultCastShadow = false;
+      defaultReceiveShadow = false;
     } else if (kind === 'sphere') {
       geo = new THREE.SphereGeometry(0.6, 36, 36);
       defaultName = this.nextName('Sphere');
@@ -464,6 +475,9 @@ export class SceneBuilderManager {
       color: new THREE.Color(config?.color ?? defaultColor),
       roughness: config?.roughness ?? defaultRough,
       metalness: config?.metalness ?? defaultMetal,
+      side: kind === 'bounce-card' ? THREE.DoubleSide : THREE.FrontSide,
+      emissive: kind === 'bounce-card' ? new THREE.Color('#eef2f8') : new THREE.Color('#000000'),
+      emissiveIntensity: kind === 'bounce-card' ? 0.55 : 0,
     });
 
     const mesh = new THREE.Mesh(geo, mat);

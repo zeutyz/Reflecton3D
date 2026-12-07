@@ -48,6 +48,7 @@ export interface LightingInspectorProps {
 }
 
 const PRESET_ORDER: LightingPresetId[] = [
+  'none',
   'studio-soft',
   'studio-high-contrast',
   'outdoor',

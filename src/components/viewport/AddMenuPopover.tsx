@@ -41,6 +41,7 @@ const PRIMITIVE_ITEMS: {
   { kind: 'studio-floor', label: 'Studio Floor', sub: 'Shadow-receiving ground plane', icon: Square },
   { kind: 'cyclorama', label: 'Cyclorama Backdrop', sub: 'Seamless curved photo studio sweep', icon: Layers },
   { kind: 'pedestal', label: 'Product Pedestal', sub: 'Display plinth for product staging', icon: Cylinder },
+  { kind: 'bounce-card', label: 'Bounce Reflector', sub: 'White studio card for metal reflections & GI', icon: RectangleHorizontal },
   { kind: 'cube', label: 'Cube', sub: '1m reference block', icon: Box },
   { kind: 'sphere', label: 'Sphere', sub: 'Material / reflection test orb', icon: Circle },
   { kind: 'cylinder', label: 'Cylinder', sub: 'Simple cylindrical prop', icon: Cylinder },

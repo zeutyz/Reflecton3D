@@ -102,6 +102,14 @@ export const INITIAL_RENDER_QUALITY: RenderQualityState = {
   bloomThreshold: 0.95,
   bloomRadius: 0.4,
   contactShadow: true,
+  contactShadowOpacity: 0.62,
+  contactShadowBlur: 2.2,
+  contactShadowDepth: 1.6,
+  gtaoEnabled: false,
+  gtaoIntensity: 1.0,
+  gtaoRadius: 0.35,
+  bounceProbeEnabled: false,
+  bounceIntensity: 1.0,
   transmissionResolutionScale: 1.0,
 };
 

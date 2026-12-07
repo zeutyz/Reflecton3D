@@ -308,7 +308,7 @@ export class PreviewEngine {
     const box = new THREE.Box3().setFromObject(root);
     this.cameraRig.frameBox(box, true);
     this.renderPipeline.setHasAsset(true);
-    this.renderPipeline.fitShadowToAsset(box);
+    this.renderPipeline.fitShadowToAsset(box, root);
 
     useLabStore.getState().setSceneSnapshot({
       sceneTree,

@@ -27,6 +27,7 @@ export interface TopHeaderProps {
 }
 
 const PRESET_IDS: LightingPresetId[] = [
+  'none',
   'studio-soft',
   'studio-high-contrast',
   'outdoor',

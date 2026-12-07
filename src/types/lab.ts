@@ -1,4 +1,5 @@
 export type LightingPresetId =
+  | 'none'
   | 'studio-soft'
   | 'studio-high-contrast'
   | 'outdoor'
@@ -24,6 +25,14 @@ export interface RenderQualityState {
   bloomThreshold: number; // 0.2..2.0
   bloomRadius: number; // 0..1.2
   contactShadow: boolean;
+  contactShadowOpacity: number; // 0..1
+  contactShadowBlur: number; // 0.5..5
+  contactShadowDepth: number; // 0.3..4
+  gtaoEnabled: boolean;
+  gtaoIntensity: number; // 0..2
+  gtaoRadius: number; // 0.08..1.2
+  bounceProbeEnabled: boolean;
+  bounceIntensity: number; // 0..2.5
   transmissionResolutionScale: number; // 0.25..1.0
 }
 
@@ -45,6 +54,7 @@ export type ScenePrimitiveKind =
   | 'studio-floor'
   | 'cyclorama'
   | 'pedestal'
+  | 'bounce-card'
   | 'cube'
   | 'sphere'
   | 'cylinder';
