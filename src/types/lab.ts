@@ -203,7 +203,10 @@ export interface AnimationTrackGroupInfo {
   muted: boolean;
 }
 
+export type AnimationPlaybackScope = 'all' | 'single';
+
 export interface AnimationState {
+  playbackScope: AnimationPlaybackScope;
   clips: AnimationClipInfo[];
   activeClipIndex: number | null;
   layeredClipIndices: number[];

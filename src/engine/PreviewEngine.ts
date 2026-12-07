@@ -790,7 +790,7 @@ export class PreviewEngine {
   }
 
   // --- Animation Actions ---
-  public selectAnimationClip(index: number, autoPlay?: boolean): void {
+  public selectAnimationClip(index: number | null, autoPlay?: boolean): void {
     const state = this.animationManager.selectClip(index, autoPlay);
     useLabStore.getState().setAnimation(state);
   }

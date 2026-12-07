@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type {
   AnimationClipInfo,
+  AnimationPlaybackScope,
   AnimationState,
   AnimationTrackGroupInfo,
   LoopMode,
@@ -40,7 +41,6 @@ export function parseTrackTarget(trackName: string): { targetName: string; chann
   const rawNode = lastDot > 0 ? trackName.slice(0, lastDot) : trackName;
   const rawProp = lastDot > 0 ? trackName.slice(lastDot + 1) : 'value';
 
-  // Extract clean object name if path contains '/' or '['
   const cleanNode = rawNode.split('/').pop() ?? rawNode;
 
   let channel = rawProp;
@@ -52,11 +52,6 @@ export function parseTrackTarget(trackName: string): { targetName: string; chann
   return { targetName: cleanNode, channel };
 }
 
-/**
- * Finds the active motion window [startTime, endTime] of a keyframe track.
- * Even when Blender exports baked keyframes from 0..T with constant padding,
- * this detects where the object actually begins and finishes moving.
- */
 function detectTrackActiveWindow(track: THREE.KeyframeTrack): { start: number; end: number } {
   const times = track.times;
   const values = track.values;
@@ -90,8 +85,8 @@ function detectTrackActiveWindow(track: THREE.KeyframeTrack): { start: number; e
   return { start: times[firstMovingIdx], end: times[lastMovingIdx] };
 }
 
-export function analyzeClipTrackGroups(
-  clip: THREE.AnimationClip,
+export function analyzeTracksList(
+  tracks: THREE.KeyframeTrack[],
   mutedObjects: Set<string> = new Set(),
 ): AnimationTrackGroupInfo[] {
   const map = new Map<
@@ -105,7 +100,7 @@ export function analyzeClipTrackGroups(
     }
   >();
 
-  for (const track of clip.tracks) {
+  for (const track of tracks) {
     const { targetName, channel } = parseTrackTarget(track.name);
     const win = detectTrackActiveWindow(track);
     const existing = map.get(targetName);
@@ -135,6 +130,13 @@ export function analyzeClipTrackGroups(
     endTime: Number(data.endTime.toFixed(2)),
     muted: mutedObjects.has(targetName),
   }));
+}
+
+export function analyzeClipTrackGroups(
+  clip: THREE.AnimationClip,
+  mutedObjects: Set<string> = new Set(),
+): AnimationTrackGroupInfo[] {
+  return analyzeTracksList(clip.tracks, mutedObjects);
 }
 
 function sliceTrackToWindow(
@@ -185,17 +187,24 @@ export class AnimationManager {
   private splitClipFlags = new Set<number>();
   private clipInfos: AnimationClipInfo[] = [];
 
+  private playbackScope: AnimationPlaybackScope = 'all';
   private activeIndex: number | null = null;
-  private activeAction: THREE.AnimationAction | null = null;
-  private activeRuntimeClip: THREE.AnimationClip | null = null;
 
-  // Multi-clip NLA layering (additional clips playing alongside active clip)
+  // Currently mounted primary action(s) — in 'all' mode holds all source clips; in 'single' holds 1
+  private primaryActions: THREE.AnimationAction[] = [];
+  private runtimeTempClips: THREE.AnimationClip[] = [];
+
+  // Multi-clip NLA layering (additional clips mixed in 'single' mode)
   private layeredIndices = new Set<number>();
   private layeredActions = new Map<number, THREE.AnimationAction>();
 
-  // Per-object track filtering on active clip
+  // Per-object track filtering
   private mutedObjects = new Set<string>();
   private soloObjectName: string | null = null;
+
+  // Unified master playhead clock (authoritative in both Master & Single modes)
+  private playheadTime = 0;
+  private pingPongDir = 1;
 
   private isPlaying = false;
   private speed = 1;
@@ -215,50 +224,76 @@ export class AnimationManager {
     }
 
     this.mixer = new THREE.AnimationMixer(root);
-    this.mixer.addEventListener('finished', (ev) => {
-      if (this.loopMode === 'once' && ev.action === this.activeAction) {
-        this.isPlaying = false;
-        this.onFinishedCallback?.();
-      }
-    });
-
     this.clips = [...clips];
     this.rebuildClipInfos();
 
-    // Always start PAUSED at t = 0 by default (animations OFF until user presses Play!)
-    this.selectClip(0, false);
+    // Default to Master Scene Timeline ("All Animations" like Blender), PAUSED at 0.00s!
+    this.selectAllMaster(false);
+    return this.getState();
+  }
+
+  /**
+   * Blender-style Master Scene Timeline: all non-split source clips play synchronized
+   * on a single unified timeline spanning max(clip.duration).
+   */
+  public selectAllMaster(autoPlay?: boolean): AnimationState {
+    if (!this.mixer || this.clips.length === 0) return this.getState();
+
+    const shouldPlay = autoPlay !== undefined ? autoPlay : this.isPlaying;
+    this.clearAllMountedActions();
+    this.mutedObjects.clear();
+    this.soloObjectName = null;
+
+    this.playbackScope = 'all';
+    this.activeIndex = null;
+    this.playheadTime = 0;
+    this.pingPongDir = 1;
+
+    this.mountCurrentScopeActions(0, shouldPlay);
     return this.getState();
   }
 
   public selectClip(index: number | null, autoPlay?: boolean): AnimationState {
     if (!this.mixer) return this.getState();
 
-    const shouldPlay = autoPlay !== undefined ? autoPlay : this.isPlaying;
+    if (index === null) {
+      return this.selectAllMaster(autoPlay);
+    }
 
-    this.stopActiveActionOnly();
-    this.mutedObjects.clear();
-    this.soloObjectName = null;
-
-    if (index === null || index < 0 || index >= this.clips.length) {
-      this.activeIndex = null;
-      this.isPlaying = false;
+    if (index < 0 || index >= this.clips.length) {
       return this.getState();
     }
 
+    const shouldPlay = autoPlay !== undefined ? autoPlay : this.isPlaying;
+    this.clearPrimaryActionsOnly();
+    this.mutedObjects.clear();
+    this.soloObjectName = null;
+
+    this.playbackScope = 'single';
     this.activeIndex = index;
-    // Remove from layered set if it became the primary active clip
+    this.playheadTime = 0;
+    this.pingPongDir = 1;
+
     if (this.layeredIndices.has(index)) {
       this.removeLayeredAction(index);
     }
 
-    this.mountActiveClipAction(0, shouldPlay);
+    this.mountCurrentScopeActions(0, shouldPlay);
     return this.getState();
   }
 
   public toggleLayeredClip(index: number): AnimationState {
-    if (!this.mixer || index < 0 || index >= this.clips.length || index === this.activeIndex) {
+    if (!this.mixer || index < 0 || index >= this.clips.length) {
       return this.getState();
     }
+
+    // If currently in Master 'all' mode, switch to single mode on clip 0 (or selected) so layering makes sense
+    if (this.playbackScope === 'all') {
+      const baseIdx = index === 0 && this.clips.length > 1 ? 1 : 0;
+      this.selectClip(baseIdx, this.isPlaying);
+    }
+
+    if (index === this.activeIndex) return this.getState();
 
     if (this.layeredIndices.has(index)) {
       this.removeLayeredAction(index);
@@ -269,7 +304,7 @@ export class AnimationManager {
       action.setLoop(toThreeLoop(this.loopMode), Infinity);
       action.clampWhenFinished = true;
       action.timeScale = this.speed;
-      action.time = Math.min(this.getCurrentTime(), Math.max(clip.duration, 0));
+      action.time = clip.duration > 0 ? this.playheadTime % clip.duration : 0;
       action.play();
       action.paused = !this.isPlaying;
       this.layeredIndices.add(index);
@@ -281,7 +316,7 @@ export class AnimationManager {
   }
 
   public toggleMuteObject(targetName: string): AnimationState {
-    if (this.activeIndex === null) return this.getState();
+    if (this.clips.length === 0) return this.getState();
     if (this.soloObjectName === targetName) {
       this.soloObjectName = null;
     }
@@ -290,42 +325,43 @@ export class AnimationManager {
     } else {
       this.mutedObjects.add(targetName);
     }
-    this.remountFilteredActiveClip();
+    this.remountFilteredScope();
     return this.getState();
   }
 
   public toggleSoloObject(targetName: string): AnimationState {
-    if (this.activeIndex === null) return this.getState();
+    if (this.clips.length === 0) return this.getState();
     if (this.soloObjectName === targetName) {
       this.soloObjectName = null;
     } else {
       this.soloObjectName = targetName;
       this.mutedObjects.delete(targetName);
     }
-    this.remountFilteredActiveClip();
+    this.remountFilteredScope();
     return this.getState();
   }
 
   /**
-   * Splits a merged Blender Scene clip containing multiple animated objects into
-   * standalone per-object AnimationClips (optionally trimmed to each object's active motion window).
+   * Splits a merged Blender Scene clip (or all source tracks in Master mode) into
+   * standalone per-object AnimationClips.
    */
   public splitActiveClipByObject(trimToActiveWindow = true): {
     createdCount: number;
     state: AnimationState;
   } {
-    if (!this.mixer || this.activeIndex === null) {
+    if (!this.mixer || this.clips.length === 0) {
       return { createdCount: 0, state: this.getState() };
     }
 
-    const sourceClip = this.clips[this.activeIndex];
-    const groups = analyzeClipTrackGroups(sourceClip);
+    const sourceClips = this.getScopeSourceClips();
+    const allTracks = sourceClips.flatMap((c) => c.tracks);
+    const groups = analyzeTracksList(allTracks);
     if (groups.length <= 1) {
       return { createdCount: 0, state: this.getState() };
     }
 
     const tracksByObject = new Map<string, THREE.KeyframeTrack[]>();
-    for (const track of sourceClip.tracks) {
+    for (const track of allTracks) {
       const { targetName } = parseTrackTarget(track.name);
       let list = tracksByObject.get(targetName);
       if (!list) {
@@ -364,42 +400,25 @@ export class AnimationManager {
   }
 
   public play(): AnimationState {
-    if (!this.mixer || !this.activeAction) {
-      if (this.clips.length > 0) {
-        return this.selectClip(0, true);
-      }
-      return this.getState();
+    if (!this.mixer || this.clips.length === 0) return this.getState();
+
+    if (this.primaryActions.length === 0) {
+      return this.selectAllMaster(true);
     }
 
     const duration = this.getDuration();
-    if (this.loopMode === 'once' && duration > 0 && this.activeAction.time >= duration - 0.001) {
-      this.activeAction.reset();
-      this.activeAction.setLoop(toThreeLoop(this.loopMode), Infinity);
-      this.activeAction.clampWhenFinished = true;
+    if (this.loopMode === 'once' && duration > 0 && this.playheadTime >= duration - 0.001) {
+      this.playheadTime = 0;
     }
 
-    this.activeAction.timeScale = this.speed;
-    this.activeAction.paused = false;
-    this.activeAction.play();
-
-    this.layeredActions.forEach((act) => {
-      act.timeScale = this.speed;
-      act.paused = false;
-      act.play();
-    });
-
     this.isPlaying = true;
+    this.syncActionsToTime(this.playheadTime);
     return this.getState();
   }
 
   public pause(): AnimationState {
-    if (this.activeAction) {
-      this.activeAction.paused = true;
-    }
-    this.layeredActions.forEach((act) => {
-      act.paused = true;
-    });
     this.isPlaying = false;
+    this.setAllActionsPaused(true);
     return this.getState();
   }
 
@@ -408,76 +427,68 @@ export class AnimationManager {
   }
 
   public stop(): AnimationState {
-    if (this.mixer) {
-      if (this.activeAction) {
-        this.activeAction.paused = true;
-        this.activeAction.time = 0;
-      }
-      this.layeredActions.forEach((act) => {
-        act.paused = true;
-        act.time = 0;
-      });
-      this.mixer.update(0);
-    }
     this.isPlaying = false;
+    this.playheadTime = 0;
+    this.pingPongDir = 1;
+    this.syncActionsToTime(0);
+    this.setAllActionsPaused(true);
     return this.getState();
   }
 
   public setSpeed(speed: number): AnimationState {
     this.speed = speed;
-    if (this.activeAction) {
-      this.activeAction.timeScale = speed;
-    }
-    this.layeredActions.forEach((act) => {
-      act.timeScale = speed;
-    });
     return this.getState();
   }
 
   public setLoopMode(mode: LoopMode): AnimationState {
     this.loopMode = mode;
-    if (this.activeAction) {
-      this.activeAction.setLoop(toThreeLoop(mode), Infinity);
-      this.activeAction.clampWhenFinished = true;
-    }
-    this.layeredActions.forEach((act) => {
-      act.setLoop(toThreeLoop(mode), Infinity);
-      act.clampWhenFinished = true;
-    });
+    this.pingPongDir = 1;
     return this.getState();
   }
 
   public seek(seconds: number): AnimationState {
-    if (!this.mixer || !this.activeAction) return this.getState();
+    if (!this.mixer || this.primaryActions.length === 0) return this.getState();
     const duration = this.getDuration();
-    const target = clamp(seconds, 0, Math.max(duration, 0));
-
-    const wasPaused = this.activeAction.paused;
-    this.activeAction.paused = false;
-    this.activeAction.time = target;
-
-    this.layeredActions.forEach((act) => {
-      const clipDur = act.getClip().duration;
-      act.paused = false;
-      act.time = clipDur > 0 ? target % clipDur : 0;
-    });
-
-    this.mixer.update(0);
-
-    this.activeAction.paused = wasPaused;
-    this.layeredActions.forEach((act) => {
-      act.paused = wasPaused;
-    });
-
+    this.playheadTime = clamp(seconds, 0, Math.max(duration, 0));
+    this.syncActionsToTime(this.playheadTime);
     return this.getState();
   }
 
   public update(deltaSeconds: number): number {
-    if (!this.mixer || !this.activeAction) return 0;
-    if (this.isPlaying && !this.activeAction.paused) {
-      this.mixer.update(Math.min(deltaSeconds, 0.1));
+    if (!this.mixer || this.primaryActions.length === 0) return 0;
+    if (!this.isPlaying) return this.playheadTime;
+
+    const duration = this.getDuration();
+    if (duration <= 0) return 0;
+
+    const dt = Math.min(deltaSeconds, 0.1) * this.speed;
+
+    if (this.loopMode === 'repeat') {
+      this.playheadTime = (this.playheadTime + dt) % duration;
+    } else if (this.loopMode === 'pingpong') {
+      this.playheadTime += dt * this.pingPongDir;
+      if (this.playheadTime >= duration) {
+        this.playheadTime = duration;
+        this.pingPongDir = -1;
+      } else if (this.playheadTime <= 0) {
+        this.playheadTime = 0;
+        this.pingPongDir = 1;
+      }
+    } else {
+      // once
+      this.playheadTime += dt;
+      if (this.playheadTime >= duration) {
+        this.playheadTime = duration;
+        this.isPlaying = false;
+        this.syncActionsToTime(this.playheadTime);
+        this.setAllActionsPaused(true);
+        this.onFinishedCallback?.();
+        return this.playheadTime;
+      }
     }
-    return this.activeAction.time;
+
+    this.syncActionsToTime(this.playheadTime);
+    return this.playheadTime;
   }
 
   public getClips(): THREE.AnimationClip[] {
@@ -485,22 +496,31 @@ export class AnimationManager {
   }
 
   public getDuration(): number {
+    if (this.clips.length === 0) return 0;
+    if (this.playbackScope === 'all') {
+      const sources = this.getScopeSourceClips();
+      return sources.reduce((max, c) => Math.max(max, Math.max(0, c.duration)), 0);
+    }
     if (this.activeIndex === null) return 0;
     return this.clipInfos[this.activeIndex]?.duration ?? 0;
   }
 
   public getCurrentTime(): number {
-    return this.activeAction ? this.activeAction.time : 0;
+    return this.playheadTime;
   }
 
   public getState(): AnimationState {
-    const activeClip =
-      this.activeIndex !== null ? this.clips[this.activeIndex] ?? null : null;
-    const trackGroups = activeClip
-      ? analyzeClipTrackGroups(activeClip, this.mutedObjects)
-      : [];
+    const scopeClips = this.getScopeSourceClips();
+    const trackGroups =
+      scopeClips.length > 0
+        ? analyzeTracksList(
+            scopeClips.flatMap((c) => c.tracks),
+            this.mutedObjects,
+          )
+        : [];
 
     return {
+      playbackScope: this.playbackScope,
       clips: this.clipInfos,
       activeClipIndex: this.activeIndex,
       layeredClipIndices: Array.from(this.layeredIndices).sort((a, b) => a - b),
@@ -509,9 +529,22 @@ export class AnimationManager {
       isPlaying: this.isPlaying,
       speed: this.speed,
       loopMode: this.loopMode,
-      currentTime: this.getCurrentTime(),
+      currentTime: this.playheadTime,
       duration: this.getDuration(),
     };
+  }
+
+  private getScopeSourceClips(): THREE.AnimationClip[] {
+    if (this.clips.length === 0) return [];
+    if (this.playbackScope === 'all') {
+      // Run all original (non-split) clips together on the Master Timeline
+      const originals = this.clips.filter((_, idx) => !this.splitClipFlags.has(idx));
+      return originals.length > 0 ? originals : this.clips;
+    }
+    if (this.activeIndex !== null && this.clips[this.activeIndex]) {
+      return [this.clips[this.activeIndex]];
+    }
+    return [];
   }
 
   private rebuildClipInfos(): void {
@@ -526,61 +559,107 @@ export class AnimationManager {
     }));
   }
 
-  private remountFilteredActiveClip(): void {
-    if (!this.mixer || this.activeIndex === null) return;
-    const currTime = this.getCurrentTime();
+  private remountFilteredScope(): void {
+    if (!this.mixer) return;
+    const currTime = this.playheadTime;
     const wasPlaying = this.isPlaying;
-    this.stopActiveActionOnly();
-    this.mountActiveClipAction(currTime, wasPlaying);
+    this.clearPrimaryActionsOnly();
+    this.mountCurrentScopeActions(currTime, wasPlaying);
   }
 
-  private mountActiveClipAction(startTime: number, shouldPlay: boolean): void {
-    if (!this.mixer || this.activeIndex === null) return;
-    const baseClip = this.clips[this.activeIndex];
-    if (!baseClip) return;
+  private mountCurrentScopeActions(startTime: number, shouldPlay: boolean): void {
+    if (!this.mixer) return;
+    const sources = this.getScopeSourceClips();
+    if (sources.length === 0) return;
 
-    let clipToRun = baseClip;
-    if (this.soloObjectName !== null || this.mutedObjects.size > 0) {
-      const filteredTracks = baseClip.tracks.filter((track) => {
-        const { targetName } = parseTrackTarget(track.name);
-        if (this.soloObjectName !== null) {
-          return targetName === this.soloObjectName;
-        }
-        return !this.mutedObjects.has(targetName);
-      });
-      clipToRun = new THREE.AnimationClip(
-        `${baseClip.name}__filtered`,
-        baseClip.duration,
-        filteredTracks,
-      );
-      this.activeRuntimeClip = clipToRun;
-    } else {
-      this.activeRuntimeClip = null;
-    }
+    const filterActive = this.soloObjectName !== null || this.mutedObjects.size > 0;
 
-    const action = this.mixer.clipAction(clipToRun);
-    action.reset();
-    action.setLoop(toThreeLoop(this.loopMode), Infinity);
-    action.clampWhenFinished = true;
-    action.timeScale = this.speed;
-    action.time = clamp(startTime, 0, Math.max(baseClip.duration, 0));
-    action.play();
-    action.paused = !shouldPlay;
-
-    this.activeAction = action;
-    this.isPlaying = shouldPlay;
-    this.mixer.update(0);
-  }
-
-  private stopActiveActionOnly(): void {
-    if (this.activeAction) {
-      this.activeAction.stop();
-      if (this.mixer && this.activeRuntimeClip) {
-        this.mixer.uncacheClip(this.activeRuntimeClip);
+    for (const baseClip of sources) {
+      let clipToRun = baseClip;
+      if (filterActive) {
+        const filteredTracks = baseClip.tracks.filter((track) => {
+          const { targetName } = parseTrackTarget(track.name);
+          if (this.soloObjectName !== null) {
+            return targetName === this.soloObjectName;
+          }
+          return !this.mutedObjects.has(targetName);
+        });
+        clipToRun = new THREE.AnimationClip(
+          `${baseClip.name}__filtered_${this.runtimeTempClips.length}`,
+          baseClip.duration,
+          filteredTracks,
+        );
+        this.runtimeTempClips.push(clipToRun);
       }
-      this.activeAction = null;
-      this.activeRuntimeClip = null;
+
+      const action = this.mixer.clipAction(clipToRun);
+      action.reset();
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      action.play();
+      this.primaryActions.push(action);
     }
+
+    this.isPlaying = shouldPlay;
+    this.playheadTime = clamp(startTime, 0, Math.max(this.getDuration(), 0));
+    this.syncActionsToTime(this.playheadTime);
+    if (!shouldPlay) {
+      this.setAllActionsPaused(true);
+    }
+  }
+
+  private syncActionsToTime(t: number): void {
+    if (!this.mixer) return;
+
+    const applyTime = (act: THREE.AnimationAction) => {
+      const clipDur = act.getClip().duration;
+      act.paused = false;
+      if (clipDur <= 0) {
+        act.time = 0;
+      } else if (this.playbackScope === 'all') {
+        // In Master Timeline, shorter clips hold cleanly at their end (like Blender strips)
+        act.time = Math.min(t, clipDur);
+      } else {
+        act.time = Math.min(t, clipDur);
+      }
+    };
+
+    for (const act of this.primaryActions) applyTime(act);
+    this.layeredActions.forEach((act) => {
+      const clipDur = act.getClip().duration;
+      act.paused = false;
+      act.time = clipDur > 0 ? Math.min(t, clipDur) : 0;
+    });
+
+    this.mixer.update(0);
+    this.setAllActionsPaused(true);
+  }
+
+  private setAllActionsPaused(paused: boolean): void {
+    for (const act of this.primaryActions) act.paused = paused;
+    this.layeredActions.forEach((act) => {
+      act.paused = paused;
+    });
+  }
+
+  private clearPrimaryActionsOnly(): void {
+    for (const act of this.primaryActions) {
+      act.stop();
+    }
+    this.primaryActions = [];
+    if (this.mixer) {
+      for (const tempClip of this.runtimeTempClips) {
+        this.mixer.uncacheClip(tempClip);
+      }
+    }
+    this.runtimeTempClips = [];
+  }
+
+  private clearAllMountedActions(): void {
+    this.clearPrimaryActionsOnly();
+    this.layeredActions.forEach((act) => act.stop());
+    this.layeredActions.clear();
+    this.layeredIndices.clear();
   }
 
   private removeLayeredAction(index: number): void {
@@ -601,13 +680,16 @@ export class AnimationManager {
     this.clips = [];
     this.splitClipFlags.clear();
     this.clipInfos = [];
+    this.playbackScope = 'all';
     this.activeIndex = null;
-    this.activeAction = null;
-    this.activeRuntimeClip = null;
+    this.primaryActions = [];
+    this.runtimeTempClips = [];
     this.layeredIndices.clear();
     this.layeredActions.clear();
     this.mutedObjects.clear();
     this.soloObjectName = null;
+    this.playheadTime = 0;
+    this.pingPongDir = 1;
     this.isPlaying = false;
   }
 }

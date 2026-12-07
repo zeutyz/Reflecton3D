@@ -20,7 +20,7 @@ import { cn } from '@/utils/cn';
 import { formatTime } from '@/utils/formatters';
 
 export interface AnimationInspectorProps {
-  onSelectClip: (index: number, autoPlay?: boolean) => void;
+  onSelectClip: (index: number | null, autoPlay?: boolean) => void;
   onToggleLayeredClip: (index: number) => void;
   onTogglePlay: () => void;
   onStop: () => void;
@@ -175,9 +175,55 @@ export function AnimationInspector({
           </span>
         }
       >
-        <div className="bl-scroll max-h-[168px] space-y-1 overflow-y-auto pr-0.5">
+        <div className="bl-scroll max-h-[192px] space-y-1 overflow-y-auto pr-0.5">
+          {/* Default Master Scene Timeline ("All Animations" like Blender) */}
+          <div
+            className={cn(
+              'flex items-center justify-between gap-1.5 rounded-[3px] border px-1.5 py-1 transition-colors',
+              animation.playbackScope === 'all'
+                ? 'border-[#5685cc] bg-[#4772b3]/30 text-white'
+                : 'border-[#3a3a3a] bg-[#262a33] text-[#d6e2f5] hover:bg-[#2f3645]',
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => onSelectClip(null)}
+              className="min-w-0 flex-1 text-left"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[11px] font-semibold">All Animations (Master)</span>
+                <span className="rounded-[2px] bg-[#4772b3]/45 px-1 text-[9px] text-[#dbeaff]">
+                  Default
+                </span>
+              </div>
+              <div className="font-mono-tech text-[9.5px] text-[#a5b9d6]">
+                {formatTime(animation.duration)} · {animation.trackGroups.length} animated objects
+              </div>
+            </button>
+            <button
+              type="button"
+              title={
+                animation.playbackScope === 'all' && animation.isPlaying
+                  ? 'Pause Master Timeline'
+                  : 'Play All Animations together'
+              }
+              onClick={() => {
+                if (animation.playbackScope === 'all') onTogglePlay();
+                else onSelectClip(null, true);
+              }}
+              className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[2px] border border-[#4a4a4a] bg-[#363636] text-[#e0e0e0] hover:bg-[#4772b3] hover:text-white"
+            >
+              {animation.playbackScope === 'all' && animation.isPlaying ? (
+                <Pause className="h-2.5 w-2.5" aria-hidden="true" />
+              ) : (
+                <Play className="h-2.5 w-2.5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
           {animation.clips.map((clip) => {
-            const isActive = clip.index === animation.activeClipIndex;
+            const isActive =
+              animation.playbackScope === 'single' && clip.index === animation.activeClipIndex;
             const isLayered = animation.layeredClipIndices.includes(clip.index);
 
             return (
@@ -255,12 +301,15 @@ export function AnimationInspector({
         </div>
 
         {/* Blender Merged Scene Clip Splitter */}
-        {activeClip && activeClip.animatedObjectCount > 1 && (
+        {((activeClip && activeClip.animatedObjectCount > 1) ||
+          (animation.playbackScope === 'all' && animation.trackGroups.length > 1)) && (
           <div className="mt-2 space-y-1.5 rounded-[3px] border border-[#4772b3]/45 bg-[#202733] p-2">
             <div className="text-[10.5px] leading-snug text-[#c8daf5]">
-              <strong className="text-white">{activeClip.animatedObjectCount} animated objects</strong>{' '}
-              found inside <span className="font-mono-tech">{activeClip.name}</span>. Split into
-              individual clips (also fixes Blender&apos;s merged Scene glTF export):
+              <strong className="text-white">
+                {activeClip ? activeClip.animatedObjectCount : animation.trackGroups.length} animated
+                objects
+              </strong>{' '}
+              detected. Split into standalone clips to test or export each moving part individually:
             </div>
 
             <label className="flex cursor-pointer items-center justify-between text-[10px] text-[#b4c7e6]">
@@ -276,15 +325,19 @@ export function AnimationInspector({
             <button
               type="button"
               onClick={() => {
+                const count = activeClip
+                  ? activeClip.animatedObjectCount
+                  : animation.trackGroups.length;
                 onSplitActiveClip(trimSplit);
-                toast.success(
-                  `Split "${activeClip.name}" into ${activeClip.animatedObjectCount} individual object clips`,
-                );
+                toast.success(`Split into ${count} individual object clips`);
               }}
               className="flex h-[24px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#5a84c4] bg-[#4772b3] text-[10.5px] font-semibold text-white hover:bg-[#527fc4]"
             >
               <Scissors className="h-3 w-3" aria-hidden="true" />
-              <span>Split by Object ({activeClip.animatedObjectCount} Clips)</span>
+              <span>
+                Split by Object (
+                {activeClip ? activeClip.animatedObjectCount : animation.trackGroups.length} Clips)
+              </span>
             </button>
           </div>
         )}

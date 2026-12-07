@@ -17,7 +17,7 @@ import { cn } from '@/utils/cn';
 import { clamp, formatTime } from '@/utils/formatters';
 
 export interface AnimationTimelineProps {
-  onSelectClip: (index: number) => void;
+  onSelectClip: (index: number | null) => void;
   onTogglePlay: () => void;
   onStop: () => void;
   onSetSpeed: (speed: number) => void;
@@ -40,11 +40,12 @@ export function AnimationTimeline({
   const draggingRef = useRef(false);
 
   const activeClip =
-    animation.activeClipIndex !== null
+    animation.playbackScope === 'single' && animation.activeClipIndex !== null
       ? animation.clips[animation.activeClipIndex] ?? null
       : null;
 
-  const hasClips = animation.clips.length > 0 && activeClip !== null;
+  const isMasterMode = animation.playbackScope === 'all';
+  const hasClips = animation.clips.length > 0;
   const duration = Math.max(animation.duration, 0);
   const progress = duration > 0 ? clamp(animation.currentTime / duration, 0, 1) : 0;
 
@@ -125,12 +126,18 @@ export function AnimationTimeline({
           {hasClips ? (
             <select
               aria-label="Select Animation Clip"
-              value={animation.activeClipIndex ?? 0}
-              onChange={(e) => onSelectClip(Number(e.target.value))}
-              className="h-[22px] max-w-[210px] rounded-[3px] border border-[#4a4a4a] bg-[#3d3d3d] px-1.5 text-[11px] text-[#e5e5e5] outline-none hover:bg-[#464646]"
+              value={isMasterMode ? 'all' : String(animation.activeClipIndex ?? 0)}
+              onChange={(e) => {
+                const val = e.target.value;
+                onSelectClip(val === 'all' ? null : Number(val));
+              }}
+              className="h-[22px] max-w-[235px] rounded-[3px] border border-[#4a4a4a] bg-[#3d3d3d] px-1.5 text-[11px] text-[#e5e5e5] outline-none hover:bg-[#464646]"
             >
+              <option value="all" className="bg-[#282828] font-semibold">
+                All Animations — Master ({duration.toFixed(2)}s)
+              </option>
               {animation.clips.map((clip) => (
-                <option key={clip.index} value={clip.index} className="bg-[#282828]">
+                <option key={clip.index} value={String(clip.index)} className="bg-[#282828]">
                   {clip.name} ({clip.duration.toFixed(2)}s)
                 </option>
               ))}
@@ -296,11 +303,17 @@ export function AnimationTimeline({
                 />
               ))}
 
-              {/* Active Clip Bar Indicator */}
+              {/* Active Clip / Master Timeline Bar Indicator */}
               <div className="mx-2 mt-3 flex h-[24px] items-center justify-between rounded-[3px] border border-[#4772b3]/50 bg-[#4772b3]/15 px-2.5 text-[10.5px]">
-                <span className="truncate font-medium text-[#d2e2fa]">{activeClip.name}</span>
+                <span className="truncate font-medium text-[#d2e2fa]">
+                  {isMasterMode
+                    ? `Master Scene Timeline (${animation.clips.filter((c) => !c.isSplitGenerated).length} clips combined)`
+                    : activeClip?.name ?? 'Animation'}
+                </span>
                 <span className="font-mono-tech text-[#9dbce8]">
-                  {activeClip.trackCount} tracks · {duration.toFixed(2)}s
+                  {isMasterMode
+                    ? `${animation.trackGroups.length} animated objects · ${duration.toFixed(2)}s`
+                    : `${activeClip?.trackCount ?? 0} tracks · ${duration.toFixed(2)}s`}
                 </span>
               </div>
             </div>

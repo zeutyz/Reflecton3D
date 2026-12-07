@@ -109,6 +109,7 @@ export const INITIAL_VIEWPORT: ViewportSettings = {
 };
 
 export const INITIAL_ANIMATION: AnimationState = {
+  playbackScope: 'all',
   clips: [],
   activeClipIndex: null,
   layeredClipIndices: [],
