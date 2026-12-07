@@ -396,6 +396,7 @@ export class TextureBaker {
         ? new THREE.MeshBasicMaterial({
             name: `${mesh.name || 'Mesh'}_Baked_Unlit`,
             map: texture,
+            toneMapped: false, // Already ACES tone-mapped in the UV bake pass
           })
         : new THREE.MeshStandardMaterial({
             name: `${mesh.name || 'Mesh'}_Baked_Hybrid`,

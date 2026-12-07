@@ -109,4 +109,34 @@ describe('MaterialManager', () => {
     expect(meshA.material).toBe(stdMat);
     expect(manager.getMaterialDiff()).toHaveLength(0);
   });
+
+  it('creates new materials, assigns in Object Mode, and applies Diamond Dispersion optical preset', () => {
+    const { root, meshA } = createSampleScene();
+    const manager = new MaterialManager();
+    manager.indexAsset(root);
+
+    const created = manager.createMaterialFromPreset('diamond-prism');
+    const diamondInfo = created.materials.find((m) => m.uuid === created.newMaterialUuid)!;
+    expect(diamondInfo.isPhysical).toBe(true);
+    expect(diamondInfo.values.dispersion).toBeGreaterThan(2.5);
+    expect(diamondInfo.values.ior).toBeCloseTo(2.333, 2);
+    expect(diamondInfo.values.transmission).toBeCloseTo(1.0);
+
+    // Assign newly created preset material to meshA in Object Mode
+    manager.assignMaterialToMesh(meshA, created.newMaterialUuid);
+    const assigned = meshA.material as THREE.MeshPhysicalMaterial;
+    expect(assigned.isMeshPhysicalMaterial).toBe(true);
+    expect(assigned.dispersion).toBeGreaterThan(2.5);
+
+    // Update sheen, iridescence, anisotropy, and doubleSided thin glass
+    manager.updateProperty(created.newMaterialUuid, 'sheen', 0.6);
+    manager.updateProperty(created.newMaterialUuid, 'iridescence', 0.85);
+    manager.updateProperty(created.newMaterialUuid, 'anisotropy', 0.7);
+    manager.updateProperty(created.newMaterialUuid, 'doubleSided', true);
+
+    expect(assigned.sheen).toBeCloseTo(0.6);
+    expect(assigned.iridescence).toBeCloseTo(0.85);
+    expect(assigned.anisotropy).toBeCloseTo(0.7);
+    expect(assigned.side).toBe(THREE.DoubleSide);
+  });
 });

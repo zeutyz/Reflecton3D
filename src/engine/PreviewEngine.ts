@@ -877,6 +877,10 @@ export class PreviewEngine {
       this.selectionManager.updateOverlayTransform();
       this.editModeManager.syncTransform();
 
+      // Accumulate exact draw calls across passes (including EffectComposer) once per frame
+      this.renderer.info.autoReset = false;
+      this.renderer.info.reset();
+
       // Render using Studio Ultra EffectComposer or direct WebGLRenderer
       if (this.scene.overrideMaterial) {
         const prevHelpers = this.helpersGroup.visible;

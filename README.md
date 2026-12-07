@@ -23,14 +23,22 @@ Designed for the production pipeline:
   - Shortcuts: `1/3/7` (+ `Ctrl` for opposite views), `5` (Perspective/Orthographic), `F` / `.` (Frame Selected), `Home` (Frame All), `Z` (Cycle Rendered / Solid Clay / Wireframe), `H` / `Alt+H` (Hide / Unhide All), `Space` (Play/Pause).
 - **Overlays & Backgrounds**: Optional Floor Grid, World Axes, Viewport Statistics HUD, Transparent / Solid / Environment backgrounds, and Fullscreen mode.
 
-### 2. Non-Destructive Material Inspector
-- Select any mesh in the 3D viewport, Outliner, or Material Slots list.
-- **Blender Number Scrubbers**: Horizontal drag to scrub, `Shift + drag` for 10× fine precision, click to type exact values, `Backspace` / right-click / icon to reset to original GLB value.
-- **Supported Properties**: `Base Color`, `Metalness`, `Roughness`, `Normal Scale` (when normal map present), `Emissive` (+ intensity when active), `Opacity`, plus conditional **Physical** controls (`Transmission`, `IOR`, `Thickness`, `Clearcoat`, `Clearcoat Roughness`) shown when applicable — with 1-click temporary `Standard → Physical` upgrade.
-- **Compare Original**: Toggle between edited materials and original loaded GLB values without losing edits.
-- **Export**: Export a new binary `.glb` via `GLTFExporter` or copy the Material Diff JSON.
+### 2. Blender Edit Mode (`Tab`) & Multi-Material Assign
+- Switch between **Object Mode** and **Edit Mode** (`Tab`) on any mesh.
+- Select specific **Vertices (`1`)** or **Faces (`2`)** using `LMB`, `Shift + LMB`, **Box Select (`B`)**, **Select Linked Island (`L`)**, **Select All (`A`)**, and **Invert (`Ctrl + I`)**.
+- Create new Physical material slots (`+ New`) and click **Assign** to apply a material to the selected object (Object Mode) or strictly to the selected vertices/faces (Edit Mode), cleanly rebuilding multi-material `BufferGeometry.groups` exported natively into `.glb`.
 
-### 3. Animation Tester (Blender-Style Timeline)
+### 3. Mesh Normals Smoothing & GPU UV Texture Pre-Baker
+- Dedicated **Mesh / Object Data** tab (green triangle icon): **Shade Flat**, **Shade Smooth**, and **Auto Smooth by Angle (`0°–180°`)** with non-destructive Reset to original GLB geometry.
+- **In-Browser UV Texture Pre-Baker**: Bakes current studio lighting, IBL reflections, and material response onto a `512px` / `1024px` / `2048px` UV texture (with automatic UV seam dilation & fallback UV generation), projected live on the mesh (`Unlit Baked` or `Lit Hybrid PBR`), downloadable as PNG, and exportable inside `.glb` to guarantee visual fidelity even on basic web renderers.
+
+### 4. Ultra-Realistic Physical Materials & 12 Pro Presets
+- Full `MeshPhysicalMaterial` glTF 2.0 KHR optical stack: `Base Color`, `Metalness`, `Roughness`, `Normal Scale`, `Opacity`, `EnvMap Reflection`, `Double-Sided Thin Glass`, `Transmission`, `IOR`, `Thickness`, `Dispersion (Prism)`, `Attenuation Color & Distance`, `Specular Intensity/Tint`, `Reflectivity`, `Clearcoat`, `Translucent Sheen`, `Iridescence`, `Anisotropy`, and `Emissive`.
+- **12 One-Click Studio Presets**: Crystal Clear Glass, Frosted Translucent, Smoked Tinted Crystal, Diamond Dispersion, Thin Transparent Acrylic, Mirror Chrome, Anisotropic Brushed Steel, Glossy Metallic Paint, Glossy Studio Ceramic, Translucent Jade/Wax, Iridescent Optical Pearl, and Emissive Studio Neon.
+- **Studio Ultra Render Pipeline & Web Target Tier Simulator**: Switch instantly between **Studio Ultra** (High-Res Transmission + `UnrealBloomPass` + Ground Contact Shadow), **Standard Web**, and **Basic / Baked** tiers.
+- Non-destructive **Compare Original**, Reset, binary `.glb` export (`GLTFExporter`), Material Diff JSON, and Website Parity Three.js snippet export.
+
+### 5. Animation Tester (Blender-Style Timeline)
 - Automatic detection of embedded `AnimationClip`s via `AnimationMixer` and `AnimationAction`.
 - Individual clip selector, Play / Pause / Stop, Loop modes (`Repeat`, `Once`, `PingPong`), Speed presets (`0.25x`, `0.5x`, `1x`, `2x`), draggable blue playhead ruler, duration & estimated FPS/frame readout.
 

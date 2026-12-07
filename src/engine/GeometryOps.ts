@@ -100,10 +100,10 @@ export function applyAutoSmooth(
 
   const triCount = Math.floor(pos.count / 3);
   const faceNormals = new Float32Array(triCount * 3);
-  const faceWeights = new Float32Array(triCount);
 
-  // Map spatial vertex key -> list of triangle indices incident to that vertex
-  const vertexToTris = new Map<string, number[]>();
+  // Map spatial vertex key -> list of incident corners { tri, angleWeight }
+  // Using corner-angle weighting (identical to Blender!) prevents triangulation diagonal skew on quads
+  const vertexToCorners = new Map<string, { tri: number; weight: number }[]>();
   const cornerKeys = new Array<string>(pos.count);
 
   const a = new THREE.Vector3();
@@ -111,7 +111,16 @@ export function applyAutoSmooth(
   const c = new THREE.Vector3();
   const ab = new THREE.Vector3();
   const ac = new THREE.Vector3();
+  const bc = new THREE.Vector3();
   const cross = new THREE.Vector3();
+
+  const cornerAngle = (e1: THREE.Vector3, e2: THREE.Vector3): number => {
+    const l1 = e1.length();
+    const l2 = e2.length();
+    if (l1 < 1e-10 || l2 < 1e-10) return 0;
+    const cosA = Math.min(1, Math.max(-1, e1.dot(e2) / (l1 * l2)));
+    return Math.acos(cosA);
+  };
 
   for (let t = 0; t < triCount; t++) {
     const i0 = t * 3;
@@ -124,30 +133,34 @@ export function applyAutoSmooth(
 
     ab.subVectors(b, a);
     ac.subVectors(c, a);
+    bc.subVectors(c, b);
     cross.crossVectors(ab, ac);
     const area2 = cross.length();
     if (area2 > 1e-10) {
       faceNormals[t * 3] = cross.x / area2;
       faceNormals[t * 3 + 1] = cross.y / area2;
       faceNormals[t * 3 + 2] = cross.z / area2;
-      faceWeights[t] = area2;
     } else {
       faceNormals[t * 3] = 0;
       faceNormals[t * 3 + 1] = 1;
       faceNormals[t * 3 + 2] = 0;
-      faceWeights[t] = 1e-6;
     }
 
+    const angleA = cornerAngle(ab, ac);
+    const angleB = cornerAngle(ab.clone().negate(), bc);
+    const angleC = Math.max(0, Math.PI - angleA - angleB);
+    const weights = [angleA, angleB, angleC];
     const pts = [a, b, c];
+
     for (let k = 0; k < 3; k++) {
       const key = spatialKey(pts[k].x, pts[k].y, pts[k].z);
       cornerKeys[i0 + k] = key;
-      let bucket = vertexToTris.get(key);
+      let bucket = vertexToCorners.get(key);
       if (!bucket) {
         bucket = [];
-        vertexToTris.set(key, bucket);
+        vertexToCorners.set(key, bucket);
       }
-      bucket.push(t);
+      bucket.push({ tri: t, weight: Math.max(weights[k], 1e-5) });
     }
   }
 
@@ -164,7 +177,7 @@ export function applyAutoSmooth(
 
     for (let k = 0; k < 3; k++) {
       const cornerIdx = t * 3 + k;
-      const bucket = vertexToTris.get(cornerKeys[cornerIdx]);
+      const bucket = vertexToCorners.get(cornerKeys[cornerIdx]);
 
       let sx = 0;
       let sy = 0;
@@ -172,14 +185,13 @@ export function applyAutoSmooth(
 
       if (bucket) {
         for (let bi = 0; bi < bucket.length; bi++) {
-          const otherT = bucket[bi];
+          const { tri: otherT, weight: w } = bucket[bi];
           const onx = faceNormals[otherT * 3];
           const ony = faceNormals[otherT * 3 + 1];
           const onz = faceNormals[otherT * 3 + 2];
 
           const dot = fnx * onx + fny * ony + fnz * onz;
           if (dot >= cosThreshold) {
-            const w = faceWeights[otherT];
             sx += onx * w;
             sy += ony * w;
             sz += onz * w;
