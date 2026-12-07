@@ -1,7 +1,264 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { PreviewEngine } from '@/engine/PreviewEngine';
+import { useLabStore } from '@/store/useLabStore';
+import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+import { TopHeader } from '@/components/layout/TopHeader';
+import { StatusBar } from '@/components/layout/StatusBar';
+import { ViewportCanvas } from '@/components/viewport/ViewportCanvas';
+import { ViewportToolbar } from '@/components/viewport/ViewportToolbar';
+import { ViewportStatsOverlay } from '@/components/viewport/ViewportStatsOverlay';
+import { NavigationGizmo } from '@/components/viewport/NavigationGizmo';
+import { OutlinerPanel } from '@/components/outliner/OutlinerPanel';
+import { PropertiesPanel } from '@/components/properties/PropertiesPanel';
+import { MaterialInspector } from '@/components/properties/MaterialInspector';
+import { LightingInspector } from '@/components/properties/LightingInspector';
+import { CameraInspector } from '@/components/properties/CameraInspector';
+import { DiagnosticsPanel } from '@/components/properties/DiagnosticsPanel';
+import { AnimationTimeline } from '@/components/timeline/AnimationTimeline';
+import { attachBlenderHotkeys } from '@/utils/hotkeys';
+
 export function App() {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const viewportContainerRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<PreviewEngine | null>(null);
+  const [engineReady, setEngineReady] = useState(false);
+
+  const showRightDock = useLabStore((s) => s.showRightDock);
+  const showTimelineDock = useLabStore((s) => s.showTimelineDock);
+
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+
+    const engine = new PreviewEngine(mount);
+    engineRef.current = engine;
+    setEngineReady(true);
+
+    const detachHotkeys = attachBlenderHotkeys({
+      onFrameSelected: () => engine.frameSelected(),
+      onFrameAll: () => engine.frameAll(),
+      onToggleProjection: () => engine.toggleProjection(),
+      onSetViewPreset: (preset) => engine.setViewPreset(preset),
+      onTogglePlay: () => engine.toggleAnimationPlay(),
+      onCycleShading: () => engine.cycleShadingMode(),
+      onHideSelected: () => engine.hideSelectedObject(),
+      onUnhideAll: () => engine.unhideAllObjects(),
+      onClearSelection: () => engine.selectObject(null),
+    });
+
+    const onFullscreenChange = () => {
+      useLabStore.getState().setViewport({
+        isFullscreen: Boolean(document.fullscreenElement),
+      });
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      detachHotkeys();
+      engine.dispose();
+      engineRef.current = null;
+      setEngineReady(false);
+    };
+  }, []);
+
+  const handleOpenAssetFiles = useCallback(async (files: File[]) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const meta = await engine.loadFiles(files);
+      toast.success(`Loaded ${meta.assetName}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to parse 3D asset');
+    }
+  }, []);
+
+  const handleLoadEnvironment = useCallback(async (file: File) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    await engine.loadCustomEnvironment(file);
+  }, []);
+
+  const handleExportGlb = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const filename = await engine.exportModifiedGlb();
+      toast.success(`Exported ${filename}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'GLB export failed');
+    }
+  }, []);
+
+  const handleCopyWebsiteSnippet = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const snippet = engine.getWebsiteThreeJsSnippet();
+      await navigator.clipboard.writeText(snippet);
+      toast.success('Copied Three.js Website Parity snippet to clipboard');
+    } catch {
+      toast.error('Clipboard access denied');
+    }
+  }, []);
+
+  const handleDownloadWebsiteConfig = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const filename = engine.downloadWebsiteConfigJson();
+    toast.success(`Downloaded ${filename}`);
+  }, []);
+
+  const handleCopyMaterialDiff = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      const diff = engine.getMaterialDiffJson();
+      await navigator.clipboard.writeText(diff);
+      toast.success('Copied Material Diff JSON to clipboard');
+    } catch {
+      toast.error('Clipboard access denied');
+    }
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const target = viewportContainerRef.current;
+    if (!target) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await target.requestFullscreen();
+      }
+    } catch {
+      toast.error('Fullscreen mode is unavailable in this browser context');
+    }
+  }, []);
+
+  const subscribeGizmo = engineReady && engineRef.current
+    ? engineRef.current.subscribeGizmo.bind(engineRef.current)
+    : null;
+
   return (
-    <main style={{ padding: 24, fontFamily: 'Inter, system-ui, sans-serif', color: '#e5e5e5' }}>
-      Three.js Preview Lab — Initializing...
-    </main>
+    <WorkspaceShell
+      showRightDock={showRightDock}
+      showTimelineDock={showTimelineDock}
+      header={
+        <TopHeader
+          onOpenAssetFiles={handleOpenAssetFiles}
+          onLoadDemo={() => {
+            engineRef.current?.loadDemoAsset();
+            toast.info('Loaded built-in Demo Showcase Rig');
+          }}
+          onExportGlb={handleExportGlb}
+          onCopyWebsiteSnippet={handleCopyWebsiteSnippet}
+          onSelectLightingPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
+          onSetNavigationMode={(mode) => engineRef.current?.setNavigationMode(mode)}
+        />
+      }
+      viewport={
+        <ViewportCanvas
+          mountRef={mountRef}
+          viewportContainerRef={viewportContainerRef}
+          onDropAssetFiles={handleOpenAssetFiles}
+          onDropEnvironmentFile={handleLoadEnvironment}
+        >
+          <ViewportToolbar
+            onSetShading={(mode) => engineRef.current?.setShadingMode(mode)}
+            onToggleGrid={() =>
+              engineRef.current?.setShowGrid(!useLabStore.getState().viewport.showGrid)
+            }
+            onToggleAxes={() =>
+              engineRef.current?.setShowAxes(!useLabStore.getState().viewport.showAxes)
+            }
+            onToggleStats={() =>
+              engineRef.current?.setShowStatsOverlay(
+                !useLabStore.getState().viewport.showStatsOverlay,
+              )
+            }
+            onToggleProjection={() => engineRef.current?.toggleProjection()}
+            onFrameSelected={() => engineRef.current?.frameSelected()}
+            onFrameAll={() => engineRef.current?.frameAll()}
+            onToggleFullscreen={handleToggleFullscreen}
+          />
+
+          <ViewportStatsOverlay />
+
+          {/* Interactive Blender 3D Axis Navigation Gizmo */}
+          <div className="pointer-events-none absolute top-10 right-3 z-10">
+            <NavigationGizmo
+              subscribe={subscribeGizmo}
+              onSelectView={(preset) => engineRef.current?.setViewPreset(preset)}
+            />
+          </div>
+        </ViewportCanvas>
+      }
+      outliner={
+        <OutlinerPanel
+          onSelectObject={(uuid) => engineRef.current?.selectObject(uuid)}
+          onToggleVisibility={(uuid) => engineRef.current?.toggleObjectVisibility(uuid)}
+          onUnhideAll={() => engineRef.current?.unhideAllObjects()}
+          onFrameObject={(uuid) => engineRef.current?.frameObjectByUuid(uuid)}
+        />
+      }
+      properties={
+        <PropertiesPanel
+          materialContent={
+            <MaterialInspector
+              onSelectMaterial={(uuid) => engineRef.current?.selectMaterial(uuid)}
+              onUpdateProperty={(uuid, key, val) =>
+                engineRef.current?.updateMaterialProperty(uuid, key, val)
+              }
+              onResetProperty={(uuid, key) =>
+                engineRef.current?.resetMaterialProperty(uuid, key)
+              }
+              onResetMaterial={(uuid) => engineRef.current?.resetMaterial(uuid)}
+              onResetAllMaterials={() => engineRef.current?.resetAllMaterials()}
+              onUpgradeToPhysical={(uuid) =>
+                engineRef.current?.upgradeMaterialToPhysical(uuid)
+              }
+              onToggleCompareOriginal={(comparing) =>
+                engineRef.current?.setCompareOriginal(comparing)
+              }
+              onExportGlb={handleExportGlb}
+              onCopyMaterialDiff={handleCopyMaterialDiff}
+            />
+          }
+          worldContent={
+            <LightingInspector
+              onSelectPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
+              onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
+              onUploadEnvironment={handleLoadEnvironment}
+              onClearCustomEnvironment={() => engineRef.current?.clearCustomEnvironment()}
+            />
+          }
+          cameraContent={
+            <CameraInspector
+              onSetProjection={(proj) => engineRef.current?.setProjection(proj)}
+              onSetFov={(fov) => engineRef.current?.setFov(fov)}
+              onSetViewPreset={(preset) => engineRef.current?.setViewPreset(preset)}
+              onSetNavigationMode={(mode) => engineRef.current?.setNavigationMode(mode)}
+              onFrameSelected={() => engineRef.current?.frameSelected()}
+              onFrameAll={() => engineRef.current?.frameAll()}
+              onCopyWebsiteSnippet={handleCopyWebsiteSnippet}
+              onDownloadWebsiteConfig={handleDownloadWebsiteConfig}
+            />
+          }
+          diagnosticsContent={<DiagnosticsPanel />}
+        />
+      }
+      timeline={
+        <AnimationTimeline
+          onSelectClip={(index) => engineRef.current?.selectAnimationClip(index)}
+          onTogglePlay={() => engineRef.current?.toggleAnimationPlay()}
+          onStop={() => engineRef.current?.stopAnimation()}
+          onSetSpeed={(speed) => engineRef.current?.setAnimationSpeed(speed)}
+          onSetLoopMode={(mode) => engineRef.current?.setAnimationLoopMode(mode)}
+          onSeek={(time) => engineRef.current?.seekAnimation(time)}
+        />
+      }
+      statusBar={<StatusBar />}
+    />
   );
 }

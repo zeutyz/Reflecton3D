@@ -1,0 +1,575 @@
+import * as THREE from 'three';
+import { CameraRig } from './CameraRig';
+import { LightingManager } from './LightingManager';
+import { AssetLoader, disposeObject3D } from './AssetLoader';
+import { createDemoAsset } from './DemoAssetFactory';
+import { SelectionManager } from './SelectionManager';
+import { MaterialManager } from './MaterialManager';
+import { AnimationManager } from './AnimationManager';
+import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
+import { ExportManager } from './ExportManager';
+import { useLabStore, INITIAL_LIGHTING } from '@/store/useLabStore';
+import type {
+  CameraProjection,
+  CameraViewPreset,
+  GltfMetadata,
+  LightingPresetId,
+  LightingState,
+  LoopMode,
+  MaterialEditableValues,
+  NavigationMode,
+  ShadingMode,
+  WebsiteExportConfig,
+} from '@/types/lab';
+
+type GizmoListener = (quaternion: THREE.Quaternion) => void;
+
+export class PreviewEngine {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly cameraRig: CameraRig;
+  private readonly lightingManager: LightingManager;
+  private readonly assetLoader: AssetLoader;
+  private readonly selectionManager: SelectionManager;
+  private readonly materialManager: MaterialManager;
+  private readonly animationManager: AnimationManager;
+  private readonly telemetryTracker = new RuntimeTelemetryTracker();
+  private readonly exportManager = new ExportManager();
+
+  // Viewport Helpers (kept strictly outside assetRoot)
+  private readonly helpersGroup = new THREE.Group();
+  private readonly gridHelper: THREE.GridHelper;
+  private readonly axesHelper: THREE.AxesHelper;
+
+  // Shading override materials (Blender Solid clay & Wireframe modes)
+  private readonly solidClayMaterial = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#9ea4b0'),
+    metalness: 0.08,
+    roughness: 0.58,
+  });
+  private readonly wireframeOverrideMaterial = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#d8dee9'),
+    wireframe: true,
+  });
+
+  private assetRoot: THREE.Group | null = null;
+  private currentMetadata: GltfMetadata | null = null;
+  private shadingMode: ShadingMode = 'rendered';
+
+  private rafId: number | null = null;
+  private lastFrameTime = performance.now();
+  private lastAnimSyncTime = 0;
+  private resizeObserver: ResizeObserver;
+  private gizmoListeners = new Set<GizmoListener>();
+  private pointerDownPos: { x: number; y: number } | null = null;
+  private disposed = false;
+
+  private readonly onCanvasPointerDownBound: (e: PointerEvent) => void;
+  private readonly onCanvasPointerUpBound: (e: PointerEvent) => void;
+
+  constructor(container: HTMLElement) {
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(width, height, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+
+    this.cameraRig = new CameraRig(this.renderer.domElement, width, height);
+    this.lightingManager = new LightingManager(this.renderer, this.scene, INITIAL_LIGHTING);
+    this.assetLoader = new AssetLoader(this.renderer);
+    this.selectionManager = new SelectionManager(this.scene);
+    this.materialManager = new MaterialManager();
+    this.animationManager = new AnimationManager();
+
+    this.animationManager.setOnFinished(() => {
+      useLabStore.getState().setAnimation(this.animationManager.getState());
+    });
+
+    // Studio Grid + Origin Axes (Blender-calibrated dark neutral palette)
+    this.helpersGroup.name = '__PreviewLab_Helpers';
+    this.gridHelper = new THREE.GridHelper(16, 32, '#5a5a5a', '#323232');
+    this.gridHelper.position.y = -0.001;
+    const gridMats = Array.isArray(this.gridHelper.material)
+      ? this.gridHelper.material
+      : [this.gridHelper.material];
+    gridMats.forEach((m) => {
+      m.transparent = true;
+      m.opacity = 0.55;
+      m.depthWrite = false;
+    });
+
+    this.axesHelper = new THREE.AxesHelper(2.2);
+    this.axesHelper.position.y = 0.002;
+    this.helpersGroup.add(this.gridHelper, this.axesHelper);
+    this.scene.add(this.helpersGroup);
+
+    // LMB Click-to-Select Picking (with 4px drag threshold so orbit never misfires selection)
+    this.onCanvasPointerDownBound = (e: PointerEvent) => {
+      if (e.button === 0 && !e.altKey) {
+        this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      } else {
+        this.pointerDownPos = null;
+      }
+    };
+
+    this.onCanvasPointerUpBound = (e: PointerEvent) => {
+      if (!this.pointerDownPos || e.button !== 0 || e.altKey) return;
+      const dist = Math.hypot(
+        e.clientX - this.pointerDownPos.x,
+        e.clientY - this.pointerDownPos.y,
+      );
+      this.pointerDownPos = null;
+      if (dist <= 4) {
+        const picked = this.selectionManager.pickAtClientPoint(
+          e.clientX,
+          e.clientY,
+          this.renderer.domElement,
+          this.cameraRig.activeCamera,
+        );
+        useLabStore
+          .getState()
+          .setSelection(picked.objectUuid, picked.firstMaterialUuid ?? undefined);
+      }
+    };
+
+    this.renderer.domElement.addEventListener('pointerdown', this.onCanvasPointerDownBound);
+    this.renderer.domElement.addEventListener('pointerup', this.onCanvasPointerUpBound);
+
+    this.resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.max(Math.floor(entry.contentRect.width), 1);
+      const h = Math.max(Math.floor(entry.contentRect.height), 1);
+      this.renderer.setSize(w, h, false);
+      this.cameraRig.resize(w, h);
+    });
+    this.resizeObserver.observe(container);
+
+    // Load procedural demo showcase immediately on boot
+    this.loadDemoAsset();
+    this.startLoop();
+  }
+
+  public subscribeGizmo(listener: GizmoListener): () => void {
+    this.gizmoListeners.add(listener);
+    listener(this.cameraRig.activeCamera.quaternion);
+    return () => {
+      this.gizmoListeners.delete(listener);
+    };
+  }
+
+  public loadDemoAsset(): void {
+    const demo = createDemoAsset();
+    this.mountAsset(demo.root, demo.animations, demo.metadata);
+  }
+
+  public async loadFiles(files: File[]): Promise<GltfMetadata> {
+    const store = useLabStore.getState();
+    store.setLoading(true, null);
+
+    try {
+      const loaded = await this.assetLoader.loadFiles(files);
+      this.mountAsset(loaded.root, loaded.animations, loaded.metadata);
+      return loaded.metadata;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to load 3D asset';
+      store.setLoading(false, message);
+      throw err;
+    }
+  }
+
+  private mountAsset(
+    root: THREE.Group,
+    animations: THREE.AnimationClip[],
+    metadata: GltfMetadata,
+  ): void {
+    if (this.assetRoot) {
+      this.scene.remove(this.assetRoot);
+      disposeObject3D(this.assetRoot);
+      this.assetRoot = null;
+    }
+
+    this.assetRoot = root;
+    this.currentMetadata = metadata;
+    this.scene.add(root);
+
+    const materials = this.materialManager.indexAsset(root);
+    this.selectionManager.setAssetRoot(root);
+    const animState = this.animationManager.load(root, animations);
+    const sceneTree = this.selectionManager.buildSceneTree(
+      this.materialManager.getModifiedMaterialUuids(),
+    );
+    const diagnosticsStatic = collectStaticDiagnostics(root, animations, metadata);
+
+    // Frame the full asset cleanly
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    this.cameraRig.frameBox(box, true);
+
+    useLabStore.getState().setSceneSnapshot({
+      sceneTree,
+      materials,
+      diagnosticsStatic,
+      animation: animState,
+      selectedObjectUuid: null,
+      selectedMaterialUuid: materials[0]?.uuid ?? null,
+    });
+  }
+
+  // --- Camera & Viewport Actions ---
+  public setNavigationMode(mode: NavigationMode): void {
+    this.cameraRig.setNavigationMode(mode);
+    useLabStore.getState().setViewport({ navigationMode: mode });
+  }
+
+  public setProjection(projection: CameraProjection): void {
+    this.cameraRig.setProjection(projection);
+    useLabStore.getState().setViewport({ projection });
+  }
+
+  public toggleProjection(): void {
+    const next: CameraProjection =
+      this.cameraRig.getProjection() === 'perspective' ? 'orthographic' : 'perspective';
+    this.setProjection(next);
+  }
+
+  public setFov(fov: number): void {
+    this.cameraRig.setFov(fov);
+    useLabStore.getState().setViewport({ fov });
+  }
+
+  public setViewPreset(preset: CameraViewPreset): void {
+    this.cameraRig.setViewPreset(preset);
+  }
+
+  public frameAll(): void {
+    if (!this.assetRoot) return;
+    this.assetRoot.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.assetRoot);
+    this.cameraRig.frameBox(box, false);
+  }
+
+  public frameSelected(): void {
+    const selectedBox = this.selectionManager.getSelectedBoundingBox();
+    if (selectedBox) {
+      this.cameraRig.frameBox(selectedBox, false);
+    } else {
+      this.frameAll();
+    }
+  }
+
+  public frameObjectByUuid(uuid: string): void {
+    const obj = this.selectionManager.getObjectByUuid(uuid);
+    if (!obj) return;
+    obj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj);
+    if (!box.isEmpty()) {
+      this.cameraRig.frameBox(box, false);
+    }
+  }
+
+  public setShadingMode(mode: ShadingMode): void {
+    this.shadingMode = mode;
+    if (mode === 'rendered') {
+      this.scene.overrideMaterial = null;
+    } else if (mode === 'solid') {
+      this.scene.overrideMaterial = this.solidClayMaterial;
+    } else {
+      this.scene.overrideMaterial = this.wireframeOverrideMaterial;
+    }
+    useLabStore.getState().setViewport({ shading: mode });
+  }
+
+  public cycleShadingMode(): void {
+    const order: ShadingMode[] = ['rendered', 'solid', 'wireframe'];
+    const next = order[(order.indexOf(this.shadingMode) + 1) % order.length];
+    this.setShadingMode(next);
+  }
+
+  public setShowGrid(show: boolean): void {
+    this.gridHelper.visible = show;
+    useLabStore.getState().setViewport({ showGrid: show });
+  }
+
+  public setShowAxes(show: boolean): void {
+    this.axesHelper.visible = show;
+    useLabStore.getState().setViewport({ showAxes: show });
+  }
+
+  public setShowStatsOverlay(show: boolean): void {
+    useLabStore.getState().setViewport({ showStatsOverlay: show });
+  }
+
+  // --- Lighting & World Actions ---
+  public selectLightingPreset(preset: LightingPresetId): void {
+    const next = this.lightingManager.applyPreset(preset, true);
+    useLabStore.getState().setLighting(next);
+  }
+
+  public updateLighting(patch: Partial<LightingState>): void {
+    const next = this.lightingManager.updateSettings(patch);
+    useLabStore.getState().setLighting(next);
+  }
+
+  public async loadCustomEnvironment(file: File): Promise<void> {
+    const next = await this.lightingManager.loadCustomEnvironment(file);
+    useLabStore.getState().setLighting(next);
+  }
+
+  public clearCustomEnvironment(): void {
+    const next = this.lightingManager.clearCustomEnvironment();
+    useLabStore.getState().setLighting(next);
+  }
+
+  // --- Selection & Outliner Actions ---
+  public selectObject(uuid: string | null): void {
+    const result = this.selectionManager.selectByUuid(uuid);
+    useLabStore
+      .getState()
+      .setSelection(result.objectUuid, result.firstMaterialUuid ?? undefined);
+  }
+
+  public toggleObjectVisibility(uuid: string): void {
+    this.selectionManager.toggleVisibility(uuid);
+    this.refreshSceneTree();
+  }
+
+  public hideSelectedObject(): void {
+    if (this.selectionManager.hideSelected()) {
+      this.refreshSceneTree();
+    }
+  }
+
+  public unhideAllObjects(): void {
+    if (this.selectionManager.unhideAll() > 0) {
+      this.refreshSceneTree();
+    }
+  }
+
+  private refreshSceneTree(): void {
+    const tree = this.selectionManager.buildSceneTree(
+      this.materialManager.getModifiedMaterialUuids(),
+    );
+    useLabStore.getState().setSceneTree(tree);
+  }
+
+  // --- Material Actions ---
+  public selectMaterial(uuid: string): void {
+    useLabStore.getState().setSelectedMaterialUuid(uuid);
+  }
+
+  public updateMaterialProperty<K extends keyof MaterialEditableValues>(
+    uuid: string,
+    key: K,
+    value: MaterialEditableValues[K],
+  ): void {
+    const materials = this.materialManager.updateProperty(uuid, key, value);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setComparingOriginal(this.materialManager.isComparingOriginal());
+    this.refreshSceneTree();
+  }
+
+  public resetMaterialProperty(uuid: string, key: keyof MaterialEditableValues): void {
+    const materials = this.materialManager.resetProperty(uuid, key);
+    useLabStore.getState().setMaterials(materials);
+    this.refreshSceneTree();
+  }
+
+  public resetMaterial(uuid: string): void {
+    const { materials, activeMaterialUuid } = this.materialManager.resetMaterial(uuid);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMaterialUuid(activeMaterialUuid);
+    this.refreshSceneTree();
+  }
+
+  public resetAllMaterials(): void {
+    const materials = this.materialManager.resetAllMaterials();
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setComparingOriginal(false);
+    if (materials.length > 0 && !materials.some((m) => m.uuid === store.selectedMaterialUuid)) {
+      store.setSelectedMaterialUuid(materials[0].uuid);
+    }
+    this.refreshSceneTree();
+  }
+
+  public upgradeMaterialToPhysical(uuid: string): void {
+    const { materials, newMaterialUuid } = this.materialManager.upgradeToPhysical(uuid);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMaterialUuid(newMaterialUuid);
+    this.refreshSceneTree();
+  }
+
+  public setCompareOriginal(compare: boolean): void {
+    const active = this.materialManager.setCompareOriginal(compare);
+    useLabStore.getState().setComparingOriginal(active);
+  }
+
+  // --- Animation Actions ---
+  public selectAnimationClip(index: number): void {
+    const state = this.animationManager.selectClip(index, true);
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public toggleAnimationPlay(): void {
+    const state = this.animationManager.togglePlay();
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public stopAnimation(): void {
+    const state = this.animationManager.stop();
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public setAnimationSpeed(speed: number): void {
+    const state = this.animationManager.setSpeed(speed);
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public setAnimationLoopMode(mode: LoopMode): void {
+    const state = this.animationManager.setLoopMode(mode);
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public seekAnimation(seconds: number): void {
+    const state = this.animationManager.seek(seconds);
+    useLabStore.getState().setAnimation(state);
+  }
+
+  // --- Export Actions ---
+  public async exportModifiedGlb(): Promise<string> {
+    if (!this.assetRoot || !this.currentMetadata) {
+      throw new Error('No 3D asset is currently loaded.');
+    }
+
+    // Ensure edited materials are active (not Compare Original) during export
+    const wasComparing = this.materialManager.isComparingOriginal();
+    if (wasComparing) {
+      this.materialManager.setCompareOriginal(false);
+    }
+
+    try {
+      return await this.exportManager.exportGlb(
+        this.assetRoot,
+        this.animationManager.getClips(),
+        this.currentMetadata.assetName,
+      );
+    } finally {
+      if (wasComparing) {
+        this.materialManager.setCompareOriginal(true);
+      }
+    }
+  }
+
+  public getWebsiteExportConfig(): WebsiteExportConfig {
+    return this.exportManager.buildWebsiteConfig({
+      assetName: this.currentMetadata?.assetName ?? 'untitled.glb',
+      lighting: this.lightingManager.getState(),
+      camera: this.cameraRig.getSnapshot(),
+      materialOverrides: this.materialManager.getMaterialDiff(),
+    });
+  }
+
+  public getWebsiteThreeJsSnippet(): string {
+    return this.exportManager.generateThreeJsSnippet(this.getWebsiteExportConfig());
+  }
+
+  public downloadWebsiteConfigJson(): string {
+    return this.exportManager.downloadWebsiteConfigJson(this.getWebsiteExportConfig());
+  }
+
+  public getMaterialDiffJson(): string {
+    return JSON.stringify(this.materialManager.getMaterialDiff(), null, 2);
+  }
+
+  // --- Main Render Loop ---
+  private startLoop(): void {
+    const frame = () => {
+      if (this.disposed) return;
+      this.rafId = requestAnimationFrame(frame);
+
+      const now = performance.now();
+      const dt = Math.min((now - this.lastFrameTime) / 1000, 0.1);
+      this.lastFrameTime = now;
+
+      this.cameraRig.update();
+
+      const animTime = this.animationManager.update(dt);
+      if (useLabStore.getState().animation.isPlaying && now - this.lastAnimSyncTime >= 33) {
+        this.lastAnimSyncTime = now;
+        useLabStore.getState().setAnimation({ currentTime: animTime });
+      }
+
+      this.selectionManager.updateOverlayTransform();
+
+      // Render with helpers hidden if wireframe/solid override would tint grid awkwardly?
+      // Better: temporarily disable overrideMaterial for helpers or keep crisp rendering
+      if (this.scene.overrideMaterial) {
+        const prevHelpers = this.helpersGroup.visible;
+        this.helpersGroup.visible = false;
+        this.renderer.render(this.scene, this.cameraRig.activeCamera);
+        this.helpersGroup.visible = prevHelpers;
+      } else {
+        this.renderer.render(this.scene, this.cameraRig.activeCamera);
+      }
+
+      // Sync 3D Navigation Gizmo directly without React state churn
+      const camQ = this.cameraRig.activeCamera.quaternion;
+      this.gizmoListeners.forEach((cb) => cb(camQ));
+
+      const telemetry = this.telemetryTracker.tick(this.renderer);
+      if (telemetry) {
+        useLabStore.getState().setDiagnosticsRuntime(telemetry);
+      }
+    };
+
+    this.rafId = requestAnimationFrame(frame);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.resizeObserver.disconnect();
+    this.renderer.domElement.removeEventListener('pointerdown', this.onCanvasPointerDownBound);
+    this.renderer.domElement.removeEventListener('pointerup', this.onCanvasPointerUpBound);
+
+    this.animationManager.dispose();
+    this.selectionManager.dispose();
+    this.lightingManager.dispose();
+    this.assetLoader.dispose();
+    this.cameraRig.dispose();
+
+    if (this.assetRoot) {
+      this.scene.remove(this.assetRoot);
+      disposeObject3D(this.assetRoot);
+      this.assetRoot = null;
+    }
+
+    this.solidClayMaterial.dispose();
+    this.wireframeOverrideMaterial.dispose();
+    this.gridHelper.dispose();
+    this.axesHelper.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}
