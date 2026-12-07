@@ -343,8 +343,29 @@ export interface CameraSnapshot {
   target: [number, number, number];
 }
 
+export interface ContactShadowFootprint {
+  width: number;
+  depth: number;
+  y: number;
+}
+
+export interface BundleExportOptions {
+  includeHigh: boolean;
+  includeMid: boolean;
+  includeLow: boolean;
+  bakeAoOnMid: boolean;
+  bakeLightingOnLow: boolean;
+  includeContactShadow: boolean;
+  includeReadme: boolean;
+}
+
+export interface BundleExportProgress {
+  step: string;
+  percent: number; // 0..100
+}
+
 export interface WebsiteExportConfig {
-  schemaVersion: '2.0';
+  schemaVersion: '3.0';
   exportedAt: string;
   asset: string;
   renderer: {
@@ -353,6 +374,22 @@ export interface WebsiteExportConfig {
     outputColorSpace: 'srgb';
     shadowsEnabled: boolean;
     transmissionResolutionScale: number;
+  };
+  studioShading: {
+    contactShadow: boolean;
+    contactShadowOpacity: number;
+    contactShadowFile: string | null;
+    contactShadowFootprint: ContactShadowFootprint | null;
+    gtaoEnabled: boolean;
+    gtaoIntensity: number;
+    gtaoRadius: number;
+    bounceProbeEnabled: boolean;
+    bounceIntensity: number;
+  };
+  tiers: {
+    high: string;
+    mid: string;
+    low: string;
   };
   lighting: LightingState;
   sceneLights: SceneLightInfo[];

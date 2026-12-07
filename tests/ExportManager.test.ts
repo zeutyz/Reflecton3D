@@ -18,7 +18,7 @@ describe('ExportManager & Formatters', () => {
       materialOverrides: [],
     });
 
-    expect(config.schemaVersion).toBe('2.0');
+    expect(config.schemaVersion).toBe('3.0');
     expect(config.renderer.toneMapping).toBe('ACESFilmic');
     expect(config.renderer.toneMappingExposure).toBe(1.15);
 
@@ -94,7 +94,7 @@ describe('ExportManager & Formatters', () => {
       materialOverrides: [],
     });
 
-    expect(config.schemaVersion).toBe('2.0');
+    expect(config.schemaVersion).toBe('3.0');
     expect(config.renderer.shadowsEnabled).toBe(true);
     expect(config.sceneLights).toHaveLength(2);
 

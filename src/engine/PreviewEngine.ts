@@ -18,11 +18,14 @@ import {
 } from './SceneBuilderManager';
 import { TransformController } from './TransformController';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
-import { ExportManager } from './ExportManager';
+import { ExportManager, slugifyAssetName, triggerDownload } from './ExportManager';
+import { BundleExporter, type BundleExportResult } from './BundleExporter';
 import { useLabStore, INITIAL_LIGHTING, INITIAL_RENDER_QUALITY } from '@/store/useLabStore';
 import type {
   BakeResolution,
   BakeTargetMode,
+  BundleExportOptions,
+  BundleExportProgress,
   CameraProjection,
   CameraViewPreset,
   EditSelectionMode,
@@ -65,6 +68,7 @@ export class PreviewEngine {
   private readonly textureBaker = new TextureBaker();
   private readonly telemetryTracker = new RuntimeTelemetryTracker();
   private readonly exportManager = new ExportManager();
+  private readonly bundleExporter = new BundleExporter();
 
   // Viewport Helpers (kept strictly outside assetRoot)
   private readonly helpersGroup = new THREE.Group();
@@ -1125,11 +1129,68 @@ export class PreviewEngine {
       assetName: this.currentMetadata?.assetName ?? 'untitled.glb',
       lighting: this.lightingManager.getState(),
       renderQuality: this.renderPipeline.getState(),
+      contactShadowFootprint: this.renderPipeline.contactShadows.hasBakedShadow()
+        ? this.renderPipeline.contactShadows.getFootprint()
+        : null,
       sceneLights: this.sceneBuilder.getLightInfos(),
       scenePrimitives: this.sceneBuilder.getPrimitiveInfos(),
       camera: this.cameraRig.getSnapshot(),
       materialOverrides: this.materialManager.getMaterialDiff(),
     });
+  }
+
+  public async downloadContactShadowPng(): Promise<string> {
+    if (this.assetRoot && !this.renderPipeline.contactShadows.hasBakedShadow()) {
+      this.renderPipeline.rebakeContactShadow();
+    }
+    const pngBytes = await this.renderPipeline.contactShadows.exportPngBytes();
+    if (!pngBytes) {
+      throw new Error('Load a 3D asset first to capture its real contact shadow.');
+    }
+    const slug = slugifyAssetName(this.currentMetadata?.assetName ?? 'asset');
+    const filename = `${slug}_contact_shadow.png`;
+    triggerDownload(new Blob([pngBytes.buffer as ArrayBuffer], { type: 'image/png' }), filename);
+    return filename;
+  }
+
+  public async exportWebBundle(
+    options: BundleExportOptions,
+    onProgress?: (progress: BundleExportProgress) => void,
+  ): Promise<BundleExportResult> {
+    if (!this.assetRoot || !this.currentMetadata) {
+      throw new Error('Load a 3D asset (or Demo Rig) before exporting a multi-tier Web Bundle.');
+    }
+
+    const wasComparing = this.materialManager.isComparingOriginal();
+    if (wasComparing) {
+      this.materialManager.setCompareOriginal(false);
+    }
+
+    try {
+      if (options.includeContactShadow && !this.renderPipeline.contactShadows.hasBakedShadow()) {
+        this.renderPipeline.rebakeContactShadow();
+      }
+      const contactShadowPng = options.includeContactShadow
+        ? await this.renderPipeline.contactShadows.exportPngBytes()
+        : null;
+
+      return await this.bundleExporter.exportWebBundle({
+        renderer: this.renderer,
+        camera: this.cameraRig.activeCamera,
+        assetRoot: this.assetRoot,
+        animations: this.animationManager.getClips(),
+        lighting: this.lightingManager.getState(),
+        renderQuality: this.renderPipeline.getState(),
+        config: this.getWebsiteExportConfig(),
+        contactShadowPng,
+        options,
+        onProgress,
+      });
+    } finally {
+      if (wasComparing) {
+        this.materialManager.setCompareOriginal(true);
+      }
+    }
   }
 
   public async importWebsiteConfigFile(file: File): Promise<void> {
@@ -1158,6 +1219,18 @@ export class PreviewEngine {
       const mats = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
       useLabStore.getState().setMaterials(mats);
       this.syncSceneBuilderState();
+    }
+
+    if (parsed.studioShading) {
+      this.updateRenderQuality({
+        contactShadow: parsed.studioShading.contactShadow,
+        contactShadowOpacity: parsed.studioShading.contactShadowOpacity,
+        gtaoEnabled: parsed.studioShading.gtaoEnabled,
+        gtaoIntensity: parsed.studioShading.gtaoIntensity,
+        gtaoRadius: parsed.studioShading.gtaoRadius,
+        bounceProbeEnabled: parsed.studioShading.bounceProbeEnabled,
+        bounceIntensity: parsed.studioShading.bounceIntensity,
+      });
     }
 
     if (parsed.camera) {
