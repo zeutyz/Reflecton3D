@@ -220,6 +220,10 @@ export function App() {
           viewportContainerRef={viewportContainerRef}
           onDropAssetFiles={handleOpenAssetFiles}
           onDropEnvironmentFile={handleLoadEnvironment}
+          onLoadDemo={() => {
+            engineRef.current?.loadDemoAsset();
+            toast.info('Loaded Demo Showcase Rig');
+          }}
         >
           <ViewportToolbar
             onToggleEditMode={handleToggleEditMode}

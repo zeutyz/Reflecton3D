@@ -200,8 +200,7 @@ export class PreviewEngine {
     });
     this.resizeObserver.observe(container);
 
-    // Load procedural demo showcase immediately on boot
-    this.loadDemoAsset();
+    // Start clean and empty (no demo asset loaded by default)
     this.startLoop();
   }
 
@@ -265,6 +264,7 @@ export class PreviewEngine {
     root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(root);
     this.cameraRig.frameBox(box, true);
+    this.renderPipeline.setHasAsset(true);
     this.renderPipeline.fitShadowToAsset(box);
 
     useLabStore.getState().setSceneSnapshot({

@@ -57,9 +57,10 @@ export class RenderPipeline {
     const safeW = Math.max(width, 1);
     const safeH = Math.max(height, 1);
 
+    // Use samples: 0 to avoid WebGL2 MSAA blit + transmissionRenderTarget driver flicker on Linux/Chromium
     this.renderTarget = new THREE.WebGLRenderTarget(safeW, safeH, {
       type: THREE.HalfFloatType,
-      samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+      samples: 0,
     });
 
     this.composer = new EffectComposer(renderer, this.renderTarget);
@@ -79,17 +80,22 @@ export class RenderPipeline {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.outputPass);
 
-    // Studio Contact Shadow + Shadow Catcher Plane
+    // Studio Contact Shadow + Shadow Catcher Plane (FrontSide + polygonOffset prevents Z-fighting/flicker)
     this.shadowGroup.name = '__PreviewLab_ContactShadows';
     const catcherGeo = new THREE.PlaneGeometry(32, 32);
     const catcherMat = new THREE.ShadowMaterial({
-      opacity: 0.34,
+      opacity: 0.3,
       depthWrite: false,
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
     });
     this.shadowCatcher = new THREE.Mesh(catcherGeo, catcherMat);
     this.shadowCatcher.rotation.x = -Math.PI / 2;
-    this.shadowCatcher.position.y = 0.0005;
+    this.shadowCatcher.position.y = 0.001;
     this.shadowCatcher.receiveShadow = true;
+    this.shadowCatcher.renderOrder = 1;
 
     this.contactTex = createSoftContactTexture(256);
     const discGeo = new THREE.PlaneGeometry(3.4, 3.4);
@@ -97,13 +103,19 @@ export class RenderPipeline {
       map: this.contactTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.85,
+      side: THREE.FrontSide,
+      opacity: 0.78,
+      polygonOffset: true,
+      polygonOffsetFactor: 3,
+      polygonOffsetUnits: 3,
     });
     this.contactDisc = new THREE.Mesh(discGeo, discMat);
     this.contactDisc.rotation.x = -Math.PI / 2;
-    this.contactDisc.position.y = 0.0002;
+    this.contactDisc.position.y = 0.0005;
+    this.contactDisc.renderOrder = 0;
 
     this.shadowGroup.add(this.shadowCatcher, this.contactDisc);
+    this.shadowGroup.visible = false; // Hidden until an asset is mounted
     this.scene.add(this.shadowGroup);
 
     this.applyState();
@@ -118,10 +130,7 @@ export class RenderPipeline {
       this.state = {
         ...this.state,
         tier,
-        bloomEnabled: true,
-        bloomStrength: 0.28,
-        bloomThreshold: 0.92,
-        bloomRadius: 0.45,
+        // Keep Bloom opt-in to prevent GPU specular stutter/flashes on complex GLBs
         contactShadow: true,
         transmissionResolutionScale: 1.0,
       };
@@ -146,6 +155,13 @@ export class RenderPipeline {
 
     this.applyState();
     return this.getState();
+  }
+
+  private hasAsset = false;
+
+  public setHasAsset(hasAsset: boolean): void {
+    this.hasAsset = hasAsset;
+    this.applyState();
   }
 
   public updateSettings(patch: Partial<RenderQualityState>): RenderQualityState {
@@ -200,7 +216,8 @@ export class RenderPipeline {
     this.bloomPass.threshold = this.state.bloomThreshold;
     this.bloomPass.radius = this.state.bloomRadius;
 
-    this.shadowGroup.visible = this.state.contactShadow && this.state.tier !== 'basic-web';
+    this.shadowGroup.visible =
+      this.hasAsset && this.state.contactShadow && this.state.tier !== 'basic-web';
   }
 
   public dispose(): void {

@@ -87,10 +87,10 @@ export const INITIAL_LIGHTING: LightingState = {
 
 export const INITIAL_RENDER_QUALITY: RenderQualityState = {
   tier: 'studio-ultra',
-  bloomEnabled: true,
-  bloomStrength: 0.28,
-  bloomThreshold: 0.92,
-  bloomRadius: 0.45,
+  bloomEnabled: false,
+  bloomStrength: 0.25,
+  bloomThreshold: 0.95,
+  bloomRadius: 0.4,
   contactShadow: true,
   transmissionResolutionScale: 1.0,
 };

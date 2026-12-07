@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from 'react';
-import { Loader2, Upload } from 'lucide-react';
+import React, { useCallback, useRef, useState } from 'react';
+import { FolderOpen, Loader2, Sparkles, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
 import { cn } from '@/utils/cn';
@@ -9,6 +9,7 @@ export interface ViewportCanvasProps {
   viewportContainerRef: React.RefObject<HTMLDivElement | null>;
   onDropAssetFiles: (files: File[]) => Promise<void>;
   onDropEnvironmentFile: (file: File) => Promise<void>;
+  onLoadDemo?: () => void;
   children?: React.ReactNode;
 }
 
@@ -17,11 +18,14 @@ export function ViewportCanvas({
   viewportContainerRef,
   onDropAssetFiles,
   onDropEnvironmentFile,
+  onLoadDemo,
   children,
 }: ViewportCanvasProps) {
   const backgroundMode = useLabStore((s) => s.lighting.backgroundMode);
   const isLoading = useLabStore((s) => s.isLoading);
+  const hasAsset = useLabStore((s) => s.sceneTree.length > 0);
   const [isDragOver, setIsDragOver] = useState(false);
+  const emptyFileInputRef = useRef<HTMLInputElement>(null);
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -80,6 +84,54 @@ export function ViewportCanvas({
 
       {/* Viewport overlays (Toolbar, Stats HUD, Navigation Gizmo) */}
       {children}
+
+      {/* Clean Empty-State Dropzone Prompt when no asset is loaded */}
+      {!hasAsset && !isLoading && !isDragOver && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
+          <div className="pointer-events-auto flex max-w-[340px] flex-col items-center gap-2.5 rounded-[5px] border border-[#3a3a3a] bg-[#222222]/88 px-6 py-5 text-center shadow-2xl backdrop-blur-[4px]">
+            <Upload className="h-6 w-6 text-[#8eb4f0]" aria-hidden="true" />
+            <div className="text-[12.5px] font-semibold text-[#ededed]">
+              Drop .GLB / .GLTF to Inspect
+            </div>
+            <p className="text-[11px] leading-relaxed text-[#9e9e9e]">
+              100% local Three.js viewport with Draco, KTX2 & Meshopt decoders. Drop a model or
+              custom .HDR/.EXR environment anywhere.
+            </p>
+            <input
+              ref={emptyFileInputRef}
+              type="file"
+              multiple
+              accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.ktx2"
+              onChange={async (e) => {
+                const files = e.target.files ? Array.from(e.target.files) : [];
+                e.target.value = '';
+                if (files.length > 0) await onDropAssetFiles(files);
+              }}
+              className="hidden"
+            />
+            <div className="mt-1 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => emptyFileInputRef.current?.click()}
+                className="flex h-[26px] items-center gap-1.5 rounded-[3px] border border-[#5a84c4] bg-[#4772b3] px-3 text-[11px] font-medium text-white hover:bg-[#527fc4]"
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                Open GLB / GLTF
+              </button>
+              {onLoadDemo && (
+                <button
+                  type="button"
+                  onClick={onLoadDemo}
+                  className="flex h-[26px] items-center gap-1.5 rounded-[3px] border border-[#4a4a4a] bg-[#333333] px-2.5 text-[11px] text-[#d6d6d6] hover:bg-[#404040] hover:text-white"
+                >
+                  <Sparkles className="h-3 w-3 text-[#7aa8f0]" aria-hidden="true" />
+                  Demo Rig
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Drag & Drop Visual Feedback */}
       {isDragOver && (
