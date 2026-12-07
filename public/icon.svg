@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="16" x2="232" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#303238" />
+      <stop offset="100%" stop-color="#17181c" />
+    </linearGradient>
+    <linearGradient id="orangeFace" x1="128" y1="42" x2="206" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff9d2e" />
+      <stop offset="100%" stop-color="#d96b06" />
+    </linearGradient>
+    <linearGradient id="blueFace" x1="50" y1="90" x2="128" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5e90db" />
+      <stop offset="100%" stop-color="#34568c" />
+    </linearGradient>
+    <linearGradient id="metalFace" x1="128" y1="128" x2="206" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4e545e" />
+      <stop offset="100%" stop-color="#272a30" />
+    </linearGradient>
+  </defs>
+
+  <!-- Blender Dark Squircle Backdrop -->
+  <rect x="10" y="10" width="236" height="236" rx="48" fill="url(#bg)" stroke="#484b54" stroke-width="4" />
+
+  <!-- Subtle Studio Grid Floor -->
+  <path d="M44 190 L128 228 L212 190" stroke="#ffffff" stroke-opacity="0.12" stroke-width="2" />
+  <path d="M68 178 L128 206 L188 178" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5" />
+
+  <!-- Isometric 3D Showcase Cube -->
+  <!-- Top face (Blender Active Orange) -->
+  <polygon points="128,44 202,86 128,128 54,86" fill="url(#orangeFace)" />
+  <!-- Left face (Blender Active Blue) -->
+  <polygon points="54,86 128,128 128,212 54,170" fill="url(#blueFace)" />
+  <!-- Right face (Brushed Dark Titanium) -->
+  <polygon points="202,86 128,128 128,212 202,170" fill="url(#metalFace)" />
+
+  <!-- Crisp Wireframe Edges & Selection Rim -->
+  <polygon points="128,44 202,86 202,170 128,212 54,170 54,86" stroke="#ff9d2e" stroke-width="4.5" stroke-linejoin="round" fill="none" />
+  <line x1="54" y1="86" x2="128" y2="128" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2.5" />
+  <line x1="202" y1="86" x2="128" y2="128" stroke="#ffffff" stroke-opacity="0.4" stroke-width="2.5" />
+  <line x1="128" y1="128" x2="128" y2="212" stroke="#ffffff" stroke-opacity="0.4" stroke-width="2.5" />
+
+  <!-- Inner Glass Core Highlight -->
+  <circle cx="128" cy="128" r="22" fill="#181c24" fill-opacity="0.55" stroke="#e8f3ff" stroke-width="3" />
+  <circle cx="121" cy="121" r="6" fill="#ffffff" fill-opacity="0.85" />
+</svg>

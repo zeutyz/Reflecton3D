@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "app": "node scripts/launch-app.mjs",
+    "install-desktop": "bash scripts/install-desktop.sh",
     "sync-decoders": "node scripts/sync-decoders.mjs",
     "postinstall": "node scripts/sync-decoders.mjs"
   },

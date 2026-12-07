@@ -58,4 +58,10 @@ npm test
 
 # Typecheck & build production bundle
 npm run build
+
+# Launch as a standalone desktop app window (optionally pass a .glb/.gltf path)
+npm run app
+
+# Install clickable Linux/KDE desktop shortcut, app menu entry, and "Open With" .glb/.gltf handler
+npm run install-desktop
 ```

@@ -54,7 +54,38 @@ export function App() {
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
 
+    // Desktop launcher lifecycle heartbeat & CLI "Open With" asset auto-loader
+    const params = new URLSearchParams(window.location.search);
+    let heartbeatSource: EventSource | null = null;
+    if (params.get('app') === '1' && typeof EventSource !== 'undefined') {
+      heartbeatSource = new EventSource('/__heartbeat');
+    }
+
+    if (params.get('cliAsset') === '1') {
+      (async () => {
+        try {
+          const metaRes = await fetch('/__cli-asset/meta');
+          if (!metaRes.ok) return;
+          const meta = (await metaRes.json()) as { primary: string; files: string[] };
+          const loadedFiles = await Promise.all(
+            meta.files.map(async (name) => {
+              const res = await fetch(`/__cli-asset/file/${encodeURIComponent(name)}`);
+              const blob = await res.blob();
+              return new File([blob], name, { type: blob.type });
+            }),
+          );
+          if (loadedFiles.length > 0 && engineRef.current === engine) {
+            const loadedMeta = await engine.loadFiles(loadedFiles);
+            toast.success(`Opened ${loadedMeta.assetName}`);
+          }
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : 'Failed to open asset from CLI');
+        }
+      })();
+    }
+
     return () => {
+      heartbeatSource?.close();
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       detachHotkeys();
       engine.dispose();
