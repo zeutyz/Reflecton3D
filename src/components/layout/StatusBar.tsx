@@ -20,22 +20,22 @@ export function StatusBar() {
       ]
     : navigationMode === 'blender'
       ? [
-          ['Tab', 'Edit Mode'],
+          ['Shift+A', 'Add'],
+          ['G/R/S', 'Transform'],
+          ['Tab', 'Edit'],
           ['LMB', 'Select'],
           ['MMB / Alt+LMB', 'Orbit'],
           ['Shift+MMB', 'Pan'],
-          ['Scroll', 'Zoom'],
           ['F', 'Frame'],
-          ['1/3/7', 'Views'],
           ['Space', 'Play'],
         ]
       : [
-          ['Tab', 'Edit Mode'],
-          ['LMB', 'Orbit / Click Select'],
+          ['Shift+A', 'Add'],
+          ['G/R/S', 'Transform'],
+          ['Tab', 'Edit'],
+          ['LMB', 'Orbit / Select'],
           ['RMB', 'Pan'],
-          ['Scroll', 'Zoom'],
           ['F', 'Frame'],
-          ['1/3/7', 'Views'],
           ['Space', 'Play'],
         ];
 

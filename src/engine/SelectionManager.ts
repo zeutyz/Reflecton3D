@@ -18,6 +18,7 @@ export class SelectionManager {
   private readonly ndc = new THREE.Vector2();
 
   private assetRoot: THREE.Object3D | null = null;
+  private extraRoots: THREE.Object3D[] = [];
   private objectMap = new Map<string, THREE.Object3D>();
   private selectedObject: THREE.Object3D | null = null;
 
@@ -56,17 +57,31 @@ export class SelectionManager {
   public setAssetRoot(root: THREE.Object3D | null): void {
     this.clearSelection();
     this.assetRoot = root;
-    this.objectMap.clear();
+    this.rebuildObjectMap();
+  }
 
-    if (root) {
-      root.traverse((obj) => {
+  public setExtraRoots(roots: THREE.Object3D[]): void {
+    this.extraRoots = roots;
+    this.rebuildObjectMap();
+  }
+
+  public rebuildObjectMap(): void {
+    this.objectMap.clear();
+    const indexRoot = (r: THREE.Object3D | null) => {
+      if (!r) return;
+      r.traverse((obj) => {
         this.objectMap.set(obj.uuid, obj);
       });
+    };
+    indexRoot(this.assetRoot);
+    for (const extra of this.extraRoots) {
+      indexRoot(extra);
     }
   }
 
   public buildSceneTree(modifiedMaterialUuids: Set<string>): SceneNodeInfo[] {
-    if (!this.assetRoot) return [];
+    this.rebuildObjectMap();
+    const roots: SceneNodeInfo[] = [];
 
     const visit = (obj: THREE.Object3D): SceneNodeInfo => {
       const matUuids: string[] = [];
@@ -92,11 +107,21 @@ export class SelectionManager {
         visible: obj.visible,
         materialUuids: matUuids,
         hasModifiedMaterial,
-        children: obj.children.map(visit),
+        // Hide internal DirectionalLight/SpotLight target child objects from Outliner clutter
+        children: (obj as THREE.Light).isLight ? [] : obj.children.map(visit),
       };
     };
 
-    return [visit(this.assetRoot)];
+    if (this.assetRoot) {
+      roots.push(visit(this.assetRoot));
+    }
+    for (const extra of this.extraRoots) {
+      if (extra.children.length > 0) {
+        roots.push(visit(extra));
+      }
+    }
+
+    return roots;
   }
 
   public getObjectByUuid(uuid: string | null): THREE.Object3D | null {
@@ -147,11 +172,8 @@ export class SelectionManager {
     clientY: number,
     domElement: HTMLElement,
     camera: THREE.Camera,
+    pickLightFn?: (raycaster: THREE.Raycaster) => string | null,
   ): { objectUuid: string | null; firstMaterialUuid: string | null } {
-    if (!this.assetRoot) {
-      return { objectUuid: null, firstMaterialUuid: null };
-    }
-
     const rect = domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       return { objectUuid: null, firstMaterialUuid: null };
@@ -161,7 +183,27 @@ export class SelectionManager {
     this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     this.raycaster.setFromCamera(this.ndc, camera);
-    const hits = this.raycaster.intersectObject(this.assetRoot, true);
+
+    // Check light pick proxies first so clicking a floating studio light helper selects it directly
+    if (pickLightFn) {
+      const lightUuid = pickLightFn(this.raycaster);
+      if (lightUuid) {
+        return this.selectByUuid(lightUuid);
+      }
+    }
+
+    const targets: THREE.Object3D[] = [];
+    if (this.assetRoot) targets.push(this.assetRoot);
+    for (const extra of this.extraRoots) {
+      targets.push(extra);
+    }
+
+    if (targets.length === 0) {
+      this.clearSelection();
+      return { objectUuid: null, firstMaterialUuid: null };
+    }
+
+    const hits = this.raycaster.intersectObjects(targets, true);
     const visibleHit = hits.find((hit) => this.isEffectivelyVisible(hit.object));
 
     if (!visibleHit) {
@@ -250,6 +292,11 @@ export class SelectionManager {
   }
 
   private createOverlayForObject(obj: THREE.Object3D): void {
+    // Lights use their dedicated LightHelper + TransformControls gizmo (no Box3Helper needed)
+    if ((obj as THREE.Light).isLight) {
+      return;
+    }
+
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry && !(obj as THREE.SkinnedMesh).isSkinnedMesh) {
       const container = new THREE.Group();

@@ -26,6 +26,7 @@ export function App() {
   const viewportContainerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<PreviewEngine | null>(null);
   const [engineReady, setEngineReady] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
 
   const showRightDock = useLabStore((s) => s.showRightDock);
   const showTimelineDock = useLabStore((s) => s.showTimelineDock);
@@ -55,6 +56,16 @@ export function App() {
       onToggleEditMode: () => {
         const res = engine.toggleEditMode();
         if (!res.ok && res.message) toast.warning(res.message);
+      },
+      onOpenAddMenu: () => setAddMenuOpen(true),
+      onSetTransformMode: (mode) => engine.setTransformMode(mode),
+      onDuplicateSelected: () => {
+        const res = engine.duplicateSelectedObject();
+        if (res.ok) toast.success(res.message);
+      },
+      onDeleteSelected: () => {
+        const res = engine.deleteSelectedObject();
+        if (res.ok) toast.info(res.message);
       },
       onSetEditSelectionMode: (mode) => engine.setEditSelectionMode(mode),
       onToggleBoxSelect: () =>
@@ -229,6 +240,22 @@ export function App() {
           }}
         >
           <ViewportToolbar
+            addMenuOpen={addMenuOpen}
+            onAddMenuOpenChange={setAddMenuOpen}
+            onAddLight={(kind) => {
+              const created = engineRef.current?.addSceneLight(kind);
+              if (created) toast.success(`Added ${created.name}`);
+            }}
+            onAddPrimitive={(kind) => {
+              const name = engineRef.current?.addScenePrimitive(kind);
+              if (name) toast.success(`Added ${name}`);
+            }}
+            onSetTransformMode={(mode) => engineRef.current?.setTransformMode(mode)}
+            onToggleLightHelpers={() =>
+              engineRef.current?.setShowLightHelpers(
+                !useLabStore.getState().viewport.showLightHelpers,
+              )
+            }
             onToggleEditMode={handleToggleEditMode}
             onSetEditSelectionMode={(mode) => engineRef.current?.setEditSelectionMode(mode)}
             onToggleBoxSelect={() =>

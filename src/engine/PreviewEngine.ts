@@ -10,6 +10,12 @@ import { EditModeManager, type ScreenBoxRect } from './EditModeManager';
 import { AnimationManager } from './AnimationManager';
 import { RenderPipeline } from './RenderPipeline';
 import { TextureBaker } from './TextureBaker';
+import {
+  SceneBuilderManager,
+  applyTransformSnapshot,
+  extractTransformSnapshot,
+} from './SceneBuilderManager';
+import { TransformController } from './TransformController';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
 import { ExportManager } from './ExportManager';
 import { useLabStore, INITIAL_LIGHTING, INITIAL_RENDER_QUALITY } from '@/store/useLabStore';
@@ -28,7 +34,13 @@ import type {
   NavigationMode,
   RenderQualityState,
   RenderTier,
+  SceneLightInfo,
+  SceneLightKind,
+  ScenePrimitiveKind,
   ShadingMode,
+  TransformMode,
+  TransformSnapshot,
+  TransformSpace,
   WebsiteExportConfig,
 } from '@/types/lab';
 
@@ -46,6 +58,8 @@ export class PreviewEngine {
   private readonly editModeManager: EditModeManager;
   private readonly animationManager: AnimationManager;
   private readonly renderPipeline: RenderPipeline;
+  private readonly sceneBuilder: SceneBuilderManager;
+  private readonly transformController: TransformController;
   private readonly textureBaker = new TextureBaker();
   private readonly telemetryTracker = new RuntimeTelemetryTracker();
   private readonly exportManager = new ExportManager();
@@ -118,6 +132,29 @@ export class PreviewEngine {
       height,
       INITIAL_RENDER_QUALITY,
     );
+    this.sceneBuilder = new SceneBuilderManager(this.scene);
+    this.selectionManager.setExtraRoots([
+      this.sceneBuilder.userLightsGroup,
+      this.sceneBuilder.userPrimitivesGroup,
+    ]);
+
+    this.transformController = new TransformController(
+      this.scene,
+      this.cameraRig.activeCamera,
+      this.renderer.domElement,
+      this.cameraRig.controls,
+    );
+    this.transformController.setOnChange((obj) => {
+      this.sceneBuilder.syncHelpers();
+      const store = useLabStore.getState();
+      store.setSelectedTransform(extractTransformSnapshot(obj));
+      if ((obj as THREE.Light).isLight) {
+        store.setSceneElements(
+          this.sceneBuilder.getLightInfos(),
+          this.sceneBuilder.getPrimitiveInfos(),
+        );
+      }
+    });
 
     this.animationManager.setOnFinished(() => {
       useLabStore.getState().setAnimation(this.animationManager.getState());
@@ -157,6 +194,7 @@ export class PreviewEngine {
         e.clientY - this.pointerDownPos.y,
       );
       this.pointerDownPos = null;
+      if (this.transformController.isDraggingOrJustEnded()) return;
       if (dist <= 4) {
         if (this.editModeManager.isActive()) {
           const editState = this.editModeManager.pickAtClientPoint(
@@ -175,14 +213,9 @@ export class PreviewEngine {
           e.clientY,
           this.renderer.domElement,
           this.cameraRig.activeCamera,
+          (ray) => this.sceneBuilder.pickLightAtRay(ray),
         );
-        useLabStore
-          .getState()
-          .setSelection(
-            picked.objectUuid,
-            picked.firstMaterialUuid ?? undefined,
-            this.meshGeometryManager.getMeshDataInfo(picked.objectUuid),
-          );
+        this.syncSelectionSideEffects(picked.objectUuid, picked.firstMaterialUuid);
       }
     };
 
@@ -253,6 +286,16 @@ export class PreviewEngine {
 
     const materials = this.materialManager.indexAsset(root);
     this.meshGeometryManager.indexAsset(root);
+    // Keep user-added staging primitives indexed in MeshGeometryManager & MaterialManager
+    this.sceneBuilder.userPrimitivesGroup.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        this.meshGeometryManager.registerMesh(obj as THREE.Mesh);
+      }
+    });
+    const allMaterials = this.materialManager.syncMeshReferences(
+      this.buildCombinedMaterialRoot(),
+    );
+    this.transformController.detach();
     this.selectionManager.setAssetRoot(root);
     const animState = this.animationManager.load(root, animations);
     const sceneTree = this.selectionManager.buildSceneTree(
@@ -269,12 +312,48 @@ export class PreviewEngine {
 
     useLabStore.getState().setSceneSnapshot({
       sceneTree,
-      materials,
+      materials: allMaterials.length > 0 ? allMaterials : materials,
       diagnosticsStatic,
       animation: animState,
       selectedObjectUuid: null,
-      selectedMaterialUuid: materials[0]?.uuid ?? null,
+      selectedMaterialUuid: (allMaterials[0] ?? materials[0])?.uuid ?? null,
     });
+    useLabStore.getState().setSelectedTransform(null);
+  }
+
+  private buildCombinedMaterialRoot(): THREE.Object3D {
+    // Lightweight helper: sync both assetRoot and userPrimitivesGroup into MaterialManager
+    const temp = {
+      traverse: (cb: (obj: THREE.Object3D) => void) => {
+        if (this.assetRoot) this.assetRoot.traverse(cb);
+        this.sceneBuilder.userPrimitivesGroup.traverse(cb);
+      },
+    } as unknown as THREE.Object3D;
+    return temp;
+  }
+
+  private syncSelectionSideEffects(
+    objectUuid: string | null,
+    firstMaterialUuid: string | null,
+  ): void {
+    const obj = this.selectionManager.getObjectByUuid(objectUuid);
+    const store = useLabStore.getState();
+
+    store.setSelection(
+      objectUuid,
+      firstMaterialUuid ?? undefined,
+      this.meshGeometryManager.getMeshDataInfo(objectUuid),
+    );
+    store.setSelectedTransform(obj ? extractTransformSnapshot(obj) : null);
+
+    if (obj && !this.editModeManager.isActive()) {
+      this.transformController.attach(obj);
+      if ((obj as THREE.Light).isLight) {
+        store.setActivePropertiesTab('world');
+      }
+    } else {
+      this.transformController.detach();
+    }
   }
 
   // --- Camera & Viewport Actions ---
@@ -285,6 +364,7 @@ export class PreviewEngine {
 
   public setProjection(projection: CameraProjection): void {
     this.cameraRig.setProjection(projection);
+    this.transformController.setCamera(this.cameraRig.activeCamera);
     useLabStore.getState().setViewport({ projection });
   }
 
@@ -420,13 +500,123 @@ export class PreviewEngine {
     }
 
     const result = this.selectionManager.selectByUuid(uuid);
-    useLabStore
-      .getState()
-      .setSelection(
-        result.objectUuid,
-        result.firstMaterialUuid ?? undefined,
-        this.meshGeometryManager.getMeshDataInfo(result.objectUuid),
+    this.syncSelectionSideEffects(result.objectUuid, result.firstMaterialUuid);
+  }
+
+  // --- Blender Scene Builder (Shift+A Lights & Primitives) + TransformControls ---
+  public addSceneLight(kind: SceneLightKind): SceneLightInfo {
+    const info = this.sceneBuilder.addLight(kind);
+    this.syncSceneBuilderState();
+    this.selectObject(info.uuid);
+    useLabStore.getState().setActivePropertiesTab('world');
+    return info;
+  }
+
+  public updateSceneLight(uuid: string, patch: Partial<SceneLightInfo>): void {
+    this.sceneBuilder.updateLight(uuid, patch);
+    const obj = this.sceneBuilder.getLightObject(uuid);
+    const store = useLabStore.getState();
+    store.setSceneElements(
+      this.sceneBuilder.getLightInfos(),
+      this.sceneBuilder.getPrimitiveInfos(),
+    );
+    if (obj && store.selectedObjectUuid === uuid) {
+      store.setSelectedTransform(extractTransformSnapshot(obj));
+    }
+    this.refreshSceneTree();
+  }
+
+  public addScenePrimitive(kind: ScenePrimitiveKind): string {
+    const { info, mesh } = this.sceneBuilder.addPrimitive(kind);
+    this.meshGeometryManager.registerMesh(mesh);
+    const mats = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+    useLabStore.getState().setMaterials(mats);
+    this.syncSceneBuilderState();
+    this.selectObject(info.uuid);
+    return info.name;
+  }
+
+  public updateSelectedTransform(patch: Partial<TransformSnapshot>): void {
+    const uuid = useLabStore.getState().selectedObjectUuid;
+    const obj = this.selectionManager.getObjectByUuid(uuid);
+    if (!obj) return;
+    applyTransformSnapshot(obj, patch);
+    this.sceneBuilder.syncHelpers();
+    const store = useLabStore.getState();
+    store.setSelectedTransform(extractTransformSnapshot(obj));
+    if ((obj as THREE.Light).isLight || this.sceneBuilder.isUserManaged(uuid)) {
+      store.setSceneElements(
+        this.sceneBuilder.getLightInfos(),
+        this.sceneBuilder.getPrimitiveInfos(),
       );
+    }
+  }
+
+  public duplicateSelectedObject(): { ok: boolean; message: string } {
+    const uuid = useLabStore.getState().selectedObjectUuid;
+    if (!uuid || !this.sceneBuilder.isUserManaged(uuid)) {
+      return { ok: false, message: 'Select a Studio Light or Staging Object to duplicate.' };
+    }
+    const created = this.sceneBuilder.duplicateObject(uuid);
+    if (!created) return { ok: false, message: 'Could not duplicate selection.' };
+
+    if (created.kind === 'primitive') {
+      const mesh = this.sceneBuilder.getPrimitiveMesh(created.uuid);
+      if (mesh) this.meshGeometryManager.registerMesh(mesh);
+      const mats = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+      useLabStore.getState().setMaterials(mats);
+    }
+    this.syncSceneBuilderState();
+    this.selectObject(created.uuid);
+    return { ok: true, message: 'Duplicated selected scene item' };
+  }
+
+  public deleteSelectedObject(): { ok: boolean; message: string } {
+    const uuid = useLabStore.getState().selectedObjectUuid;
+    if (!uuid) return { ok: false, message: 'Nothing selected.' };
+    if (!this.sceneBuilder.isUserManaged(uuid)) {
+      return {
+        ok: false,
+        message: 'Only added Studio Lights and Staging Objects can be deleted (press H to hide GLB parts).',
+      };
+    }
+    if (this.editModeManager.isActive() && this.editModeManager.getActiveMesh()?.uuid === uuid) {
+      useLabStore.getState().setEditMode(this.editModeManager.exit());
+    }
+    this.transformController.detach();
+    this.selectionManager.clearSelection();
+    this.meshGeometryManager.unregisterMesh(uuid);
+    this.sceneBuilder.removeObject(uuid);
+
+    const mats = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+    const store = useLabStore.getState();
+    store.setMaterials(mats);
+    store.setSelection(null, undefined, null);
+    store.setSelectedTransform(null);
+    this.syncSceneBuilderState();
+    return { ok: true, message: 'Deleted selected item from scene' };
+  }
+
+  public setTransformMode(mode: TransformMode): void {
+    this.transformController.setMode(mode);
+    useLabStore.getState().setViewport({ transformMode: mode });
+  }
+
+  public setTransformSpace(space: TransformSpace): void {
+    this.transformController.setSpace(space);
+    useLabStore.getState().setViewport({ transformSpace: space });
+  }
+
+  public setShowLightHelpers(show: boolean): void {
+    this.sceneBuilder.setShowLightHelpers(show);
+    useLabStore.getState().setViewport({ showLightHelpers: show });
+  }
+
+  private syncSceneBuilderState(): void {
+    const lights = this.sceneBuilder.getLightInfos();
+    const prims = this.sceneBuilder.getPrimitiveInfos();
+    useLabStore.getState().setSceneElements(lights, prims);
+    this.refreshSceneTree();
   }
 
   // --- Blender Edit Mode (Tab) & Multi-Material Assign ---
@@ -436,7 +626,8 @@ export class PreviewEngine {
       const state = this.editModeManager.exit();
       useLabStore.getState().setEditMode(state);
       if (prevMeshUuid) {
-        this.selectionManager.selectByUuid(prevMeshUuid);
+        const res = this.selectionManager.selectByUuid(prevMeshUuid);
+        this.syncSelectionSideEffects(res.objectUuid, res.firstMaterialUuid);
       }
       return { ok: true, active: false };
     }
@@ -475,7 +666,8 @@ export class PreviewEngine {
       };
     }
 
-    // Select that mesh in store, hide Object Mode orange rim so Edit Mode cage & vertices stay crisp
+    // Select that mesh in store, detach TransformControls & hide Object Mode rim during Edit Mode
+    this.transformController.detach();
     const sel = this.selectionManager.selectByUuid(targetMesh.uuid);
     this.selectionManager.clearSelection();
     const editState = this.editModeManager.enter(targetMesh);
@@ -712,6 +904,13 @@ export class PreviewEngine {
 
   public toggleObjectVisibility(uuid: string): void {
     this.selectionManager.toggleVisibility(uuid);
+    this.sceneBuilder.syncHelpers();
+    useLabStore
+      .getState()
+      .setSceneElements(
+        this.sceneBuilder.getLightInfos(),
+        this.sceneBuilder.getPrimitiveInfos(),
+      );
     this.refreshSceneTree();
   }
 
@@ -959,6 +1158,8 @@ export class PreviewEngine {
     this.renderer.domElement.removeEventListener('pointerup', this.onCanvasPointerUpBound);
 
     this.animationManager.dispose();
+    this.transformController.dispose();
+    this.sceneBuilder.dispose();
     this.renderPipeline.dispose();
     this.editModeManager.dispose();
     this.meshGeometryManager.dispose();

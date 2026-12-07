@@ -35,6 +35,9 @@ const PRESET_IDS: LightingPresetId[] = [
 ];
 
 const SHORTCUTS: [string, string][] = [
+  ['Shift + A', 'Add Light or Staging Object'],
+  ['G / R / S', 'Move / Rotate / Scale Gizmo'],
+  ['Shift + D / X', 'Duplicate / Delete Light or Object'],
   ['Tab', 'Toggle Object Mode / Edit Mode'],
   ['1 / 2 (Edit)', 'Vertex Select / Face Select'],
   ['B / L / A (Edit)', 'Box Select / Linked Island / All'],

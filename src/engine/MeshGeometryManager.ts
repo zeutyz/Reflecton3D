@@ -24,19 +24,31 @@ export class MeshGeometryManager {
     root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh || !mesh.geometry) return;
-
-      this.records.set(mesh.uuid, {
-        mesh,
-        originalGeometry: mesh.geometry.clone(),
-        originalMaterial: Array.isArray(mesh.material) ? [...mesh.material] : mesh.material,
-        normalsMode: 'original',
-        autoSmoothAngle: 30,
-        hasBakedTexture: false,
-        bakedPreviewDataUrl: null,
-        bakedMaterial: null,
-        preBakeMaterial: null,
-      });
+      this.registerMesh(mesh);
     });
+  }
+
+  public registerMesh(mesh: THREE.Mesh): void {
+    if (!mesh.geometry || this.records.has(mesh.uuid)) return;
+    this.records.set(mesh.uuid, {
+      mesh,
+      originalGeometry: mesh.geometry.clone(),
+      originalMaterial: Array.isArray(mesh.material) ? [...mesh.material] : mesh.material,
+      normalsMode: 'original',
+      autoSmoothAngle: 30,
+      hasBakedTexture: false,
+      bakedPreviewDataUrl: null,
+      bakedMaterial: null,
+      preBakeMaterial: null,
+    });
+  }
+
+  public unregisterMesh(meshUuid: string): void {
+    const rec = this.records.get(meshUuid);
+    if (!rec) return;
+    rec.originalGeometry.dispose();
+    if (rec.bakedMaterial) this.disposeMaterial(rec.bakedMaterial);
+    this.records.delete(meshUuid);
   }
 
   public getMeshDataInfo(meshUuid: string | null): MeshDataInfo | null {

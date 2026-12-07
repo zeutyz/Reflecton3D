@@ -1,8 +1,12 @@
-import type { CameraViewPreset, EditSelectionMode } from '@/types/lab';
+import type { CameraViewPreset, EditSelectionMode, TransformMode } from '@/types/lab';
 
 export interface HotkeyHandlers {
   isEditModeActive: () => boolean;
   onToggleEditMode: () => void;
+  onOpenAddMenu: () => void;
+  onSetTransformMode: (mode: TransformMode) => void;
+  onDuplicateSelected: () => void;
+  onDeleteSelected: () => void;
   onSetEditSelectionMode: (mode: EditSelectionMode) => void;
   onToggleBoxSelect: () => void;
   onEditSelectAll: () => void;
@@ -45,6 +49,40 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
       e.preventDefault();
       handlers.onTogglePlay();
       return;
+    }
+
+    // Object Mode Blender Scene Builder shortcuts (Shift+A Add, G/R/S Transform, Shift+D Duplicate, X/Del Delete)
+    if (!editing) {
+      if (key === 'a' && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handlers.onOpenAddMenu();
+        return;
+      }
+      if (key === 'd' && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handlers.onDuplicateSelected();
+        return;
+      }
+      if (key === 'g' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handlers.onSetTransformMode('translate');
+        return;
+      }
+      if (key === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handlers.onSetTransformMode('rotate');
+        return;
+      }
+      if (key === 's' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handlers.onSetTransformMode('scale');
+        return;
+      }
+      if ((key === 'x' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handlers.onDeleteSelected();
+        return;
+      }
     }
 
     // Edit Mode specific Blender shortcuts

@@ -9,11 +9,15 @@ import {
   Globe,
   Grid3X3,
   Layers2,
+  Lightbulb,
   Link2,
   Maximize2,
   Minimize2,
   MousePointerSquareDashed,
+  Move,
   Pencil,
+  RotateCw,
+  Scale3D,
   Scan,
   Square,
   SquareDashed,
@@ -21,13 +25,25 @@ import {
 } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { useLabStore } from '@/store/useLabStore';
-import { LIGHTING_PRESETS } from '@/engine/LightingManager';
-import type { EditSelectionMode, ShadingMode } from '@/types/lab';
+import type {
+  EditSelectionMode,
+  SceneLightKind,
+  ScenePrimitiveKind,
+  ShadingMode,
+  TransformMode,
+} from '@/types/lab';
 import { ToolbarButton } from '@/components/blender/ToolbarButton';
 import { PropertyScrubber } from '@/components/blender/PropertyScrubber';
+import { AddMenuPopover } from './AddMenuPopover';
 import { cn } from '@/utils/cn';
 
 export interface ViewportToolbarProps {
+  addMenuOpen: boolean;
+  onAddMenuOpenChange: (open: boolean) => void;
+  onAddLight: (kind: SceneLightKind) => void;
+  onAddPrimitive: (kind: ScenePrimitiveKind) => void;
+  onSetTransformMode: (mode: TransformMode) => void;
+  onToggleLightHelpers: () => void;
   onToggleEditMode: () => void;
   onSetEditSelectionMode: (mode: EditSelectionMode) => void;
   onToggleBoxSelect: () => void;
@@ -48,6 +64,12 @@ export interface ViewportToolbarProps {
 }
 
 export function ViewportToolbar({
+  addMenuOpen,
+  onAddMenuOpenChange,
+  onAddLight,
+  onAddPrimitive,
+  onSetTransformMode,
+  onToggleLightHelpers,
   onToggleEditMode,
   onSetEditSelectionMode,
   onToggleBoxSelect,
@@ -67,13 +89,8 @@ export function ViewportToolbar({
   extraRightSlot,
 }: ViewportToolbarProps) {
   const viewport = useLabStore((s) => s.viewport);
-  const lighting = useLabStore((s) => s.lighting);
   const editMode = useLabStore((s) => s.editMode);
-  const assetName = useLabStore((s) => s.diagnosticsStatic?.metadata.assetName ?? 'No Asset');
-
-  const presetLabel = lighting.customEnvName
-    ? `IBL: ${lighting.customEnvName}`
-    : LIGHTING_PRESETS[lighting.preset].label;
+  const assetName = useLabStore((s) => s.diagnosticsStatic?.metadata.assetName ?? null);
 
   return (
     <div
@@ -169,12 +186,67 @@ export function ViewportToolbar({
           </div>
         ) : (
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[11px] font-semibold text-[#e6e6e6]" title={assetName}>
-              {assetName}
-            </span>
-            <span className="hidden rounded-[2px] border border-[#444444] bg-[#222222] px-1.5 py-0.5 text-[10px] text-[#9cbef0] sm:inline-block">
-              {presetLabel}
-            </span>
+            <AddMenuPopover
+              open={addMenuOpen}
+              onOpenChange={onAddMenuOpenChange}
+              onAddLight={onAddLight}
+              onAddPrimitive={onAddPrimitive}
+            />
+
+            {/* Blender Transform Gizmo Modes (Move G / Rotate R / Scale S) */}
+            <div
+              role="group"
+              aria-label="Transform Gizmo Mode"
+              className="flex items-center gap-0.5 rounded-[3px] border border-[#1d1d1d] bg-[#222222] p-0.5"
+            >
+              <ToolbarButton
+                label="Move Gizmo"
+                shortcut="G"
+                isToggle
+                active={viewport.transformMode === 'translate'}
+                onClick={() =>
+                  onSetTransformMode(
+                    viewport.transformMode === 'translate' ? 'off' : 'translate',
+                  )
+                }
+                className="min-h-[20px] min-w-[22px] px-1"
+              >
+                <Move className="h-3 w-3" aria-hidden="true" />
+              </ToolbarButton>
+              <ToolbarButton
+                label="Rotate Gizmo"
+                shortcut="R"
+                isToggle
+                active={viewport.transformMode === 'rotate'}
+                onClick={() =>
+                  onSetTransformMode(viewport.transformMode === 'rotate' ? 'off' : 'rotate')
+                }
+                className="min-h-[20px] min-w-[22px] px-1"
+              >
+                <RotateCw className="h-3 w-3" aria-hidden="true" />
+              </ToolbarButton>
+              <ToolbarButton
+                label="Scale Gizmo"
+                shortcut="S"
+                isToggle
+                active={viewport.transformMode === 'scale'}
+                onClick={() =>
+                  onSetTransformMode(viewport.transformMode === 'scale' ? 'off' : 'scale')
+                }
+                className="min-h-[20px] min-w-[22px] px-1"
+              >
+                <Scale3D className="h-3 w-3" aria-hidden="true" />
+              </ToolbarButton>
+            </div>
+
+            {assetName && (
+              <span
+                className="hidden max-w-[170px] truncate text-[11px] font-medium text-[#cccccc] xl:inline"
+                title={assetName}
+              >
+                {assetName}
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -275,6 +347,14 @@ export function ViewportToolbar({
             </Popover.Root>
           </div>
 
+          <ToolbarButton
+            label="Toggle Light Gizmo Helpers"
+            isToggle
+            active={viewport.showLightHelpers}
+            onClick={onToggleLightHelpers}
+          >
+            <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
+          </ToolbarButton>
           <ToolbarButton
             label="Toggle Floor Grid"
             isToggle
