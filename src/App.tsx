@@ -283,6 +283,12 @@ export function App() {
                 engineRef.current?.createNewMaterial();
                 toast.success('Created new Physical Material slot');
               }}
+              onCreateMaterialFromPreset={(presetId) => {
+                engineRef.current?.createMaterialFromPreset(presetId);
+              }}
+              onApplyPreset={(uuid, presetId) => {
+                engineRef.current?.applyMaterialPreset(uuid, presetId);
+              }}
               onAssignMaterial={(uuid) => {
                 const res = engineRef.current?.assignMaterialToActiveTarget(uuid);
                 if (!res) return;

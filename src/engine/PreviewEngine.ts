@@ -490,6 +490,26 @@ export class PreviewEngine {
     return newMaterialUuid;
   }
 
+  public createMaterialFromPreset(presetId: string): string {
+    const { materials, newMaterialUuid } = this.materialManager.createMaterialFromPreset(presetId);
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMaterialUuid(newMaterialUuid);
+    return newMaterialUuid;
+  }
+
+  public applyMaterialPreset(materialUuid: string, presetId: string): void {
+    const { materials, activeMaterialUuid } = this.materialManager.applyPreset(
+      materialUuid,
+      presetId,
+    );
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSelectedMaterialUuid(activeMaterialUuid);
+    store.setComparingOriginal(this.materialManager.isComparingOriginal());
+    this.refreshSceneTree();
+  }
+
   public assignMaterialToActiveTarget(materialUuid: string): {
     ok: boolean;
     message: string;

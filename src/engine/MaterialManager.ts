@@ -4,6 +4,7 @@ import type {
   MaterialEditableValues,
   MaterialInfo,
 } from '@/types/lab';
+import { getMaterialPresetById } from './MaterialPresets';
 
 interface TrackedMaterial {
   material: THREE.Material;
@@ -26,6 +27,11 @@ function extractEditableValues(mat: THREE.Material): MaterialEditableValues {
   const phys = mat as THREE.MeshPhysicalMaterial;
   const isPhys = Boolean((mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial);
 
+  const rawAttDist =
+    isPhys && typeof phys.attenuationDistance === 'number' && Number.isFinite(phys.attenuationDistance)
+      ? Math.min(10, Math.max(0.05, phys.attenuationDistance))
+      : 10;
+
   return {
     baseColor: colorToHex(std.color, '#ffffff'),
     metalness: typeof std.metalness === 'number' ? std.metalness : 0,
@@ -34,16 +40,43 @@ function extractEditableValues(mat: THREE.Material): MaterialEditableValues {
     emissive: colorToHex(std.emissive, '#000000'),
     emissiveIntensity: typeof std.emissiveIntensity === 'number' ? std.emissiveIntensity : 1,
     opacity: typeof mat.opacity === 'number' ? mat.opacity : 1,
+    envMapIntensity: typeof std.envMapIntensity === 'number' ? std.envMapIntensity : 1,
+    doubleSided: mat.side === THREE.DoubleSide,
     transmission: isPhys && typeof phys.transmission === 'number' ? phys.transmission : 0,
     ior: isPhys && typeof phys.ior === 'number' ? phys.ior : 1.5,
     thickness: isPhys && typeof phys.thickness === 'number' ? phys.thickness : 0,
+    attenuationColor: isPhys ? colorToHex(phys.attenuationColor, '#ffffff') : '#ffffff',
+    attenuationDistance: rawAttDist,
+    dispersion: isPhys && typeof phys.dispersion === 'number' ? phys.dispersion : 0,
+    specularIntensity:
+      isPhys && typeof phys.specularIntensity === 'number' ? phys.specularIntensity : 1,
+    specularColor: isPhys ? colorToHex(phys.specularColor, '#ffffff') : '#ffffff',
+    reflectivity: isPhys && typeof phys.reflectivity === 'number' ? phys.reflectivity : 0.5,
     clearcoat: isPhys && typeof phys.clearcoat === 'number' ? phys.clearcoat : 0,
     clearcoatRoughness:
       isPhys && typeof phys.clearcoatRoughness === 'number' ? phys.clearcoatRoughness : 0,
+    sheen: isPhys && typeof phys.sheen === 'number' ? phys.sheen : 0,
+    sheenRoughness: isPhys && typeof phys.sheenRoughness === 'number' ? phys.sheenRoughness : 1,
+    sheenColor: isPhys ? colorToHex(phys.sheenColor, '#ffffff') : '#ffffff',
+    iridescence: isPhys && typeof phys.iridescence === 'number' ? phys.iridescence : 0,
+    iridescenceIOR: isPhys && typeof phys.iridescenceIOR === 'number' ? phys.iridescenceIOR : 1.3,
+    iridescenceThickness:
+      isPhys && Array.isArray(phys.iridescenceThicknessRange)
+        ? phys.iridescenceThicknessRange[1]
+        : 400,
+    anisotropy: isPhys && typeof phys.anisotropy === 'number' ? phys.anisotropy : 0,
+    anisotropyRotation:
+      isPhys && typeof phys.anisotropyRotation === 'number' ? phys.anisotropyRotation : 0,
   };
 }
 
-function valuesDiffer(a: string | number, b: string | number): boolean {
+function valuesDiffer(
+  a: string | number | boolean,
+  b: string | number | boolean,
+): boolean {
+  if (typeof a === 'boolean' || typeof b === 'boolean') {
+    return a !== b;
+  }
   if (typeof a === 'number' && typeof b === 'number') {
     return Math.abs(a - b) > 0.001;
   }
@@ -122,6 +155,59 @@ export class MaterialManager {
     });
 
     return { materials: this.getMaterialInfos(), newMaterialUuid: mat.uuid };
+  }
+
+  public createMaterialFromPreset(presetId: string): {
+    materials: MaterialInfo[];
+    newMaterialUuid: string;
+  } {
+    const preset = getMaterialPresetById(presetId);
+    const created = this.createNewMaterial(preset?.name);
+    if (!preset) return created;
+    const applied = this.applyPreset(created.newMaterialUuid, presetId);
+    return { materials: applied.materials, newMaterialUuid: applied.activeMaterialUuid };
+  }
+
+  public applyPreset(
+    materialUuid: string,
+    presetId: string,
+  ): { materials: MaterialInfo[]; activeMaterialUuid: string } {
+    const preset = getMaterialPresetById(presetId);
+    if (!preset) {
+      return { materials: this.getMaterialInfos(), activeMaterialUuid: materialUuid };
+    }
+
+    let targetUuid = materialUuid;
+    const entry = this.tracked.get(targetUuid);
+    if (!entry) {
+      return { materials: this.getMaterialInfos(), activeMaterialUuid: targetUuid };
+    }
+
+    if (
+      preset.requiresPhysical &&
+      !(entry.material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial
+    ) {
+      const upgraded = this.upgradeToPhysical(targetUuid);
+      targetUuid = upgraded.newMaterialUuid;
+    }
+
+    const activeEntry = this.tracked.get(targetUuid);
+    if (!activeEntry) {
+      return { materials: this.getMaterialInfos(), activeMaterialUuid: targetUuid };
+    }
+
+    activeEntry.currentValues = {
+      ...activeEntry.currentValues,
+      ...preset.values,
+    };
+
+    if (this.comparingOriginal) {
+      this.setCompareOriginal(false);
+    } else {
+      this.applyValuesToMaterial(activeEntry, activeEntry.currentValues);
+    }
+
+    return { materials: this.getMaterialInfos(), activeMaterialUuid: targetUuid };
   }
 
   public assignMaterialToMesh(mesh: THREE.Mesh, materialUuid: string): MaterialInfo[] {
@@ -384,7 +470,10 @@ export class MaterialManager {
     const diffs: MaterialDiffEntry[] = [];
 
     this.tracked.forEach((entry) => {
-      const changes: Record<string, { original: string | number; current: string | number }> = {};
+      const changes: Record<
+        string,
+        { original: string | number | boolean; current: string | number | boolean }
+      > = {};
       for (const key of Object.keys(entry.currentValues) as (keyof MaterialEditableValues)[]) {
         const orig = entry.originalValues[key];
         const curr = entry.currentValues[key];
@@ -421,6 +510,9 @@ export class MaterialManager {
     if (std.normalScale) std.normalScale.set(values.normalScale, values.normalScale);
     if (std.emissive) std.emissive.set(values.emissive);
     if (typeof std.emissiveIntensity === 'number') std.emissiveIntensity = values.emissiveIntensity;
+    if (typeof std.envMapIntensity === 'number') std.envMapIntensity = values.envMapIntensity;
+
+    mat.side = values.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
 
     mat.opacity = values.opacity;
     if (restoringOriginalFlags && Math.abs(values.opacity - entry.originalValues.opacity) < 0.001) {
@@ -438,8 +530,22 @@ export class MaterialManager {
       phys.transmission = values.transmission;
       phys.ior = values.ior;
       phys.thickness = values.thickness;
+      phys.attenuationColor.set(values.attenuationColor);
+      phys.attenuationDistance = values.attenuationDistance >= 9.95 ? Infinity : values.attenuationDistance;
+      phys.dispersion = values.dispersion;
+      phys.specularIntensity = values.specularIntensity;
+      phys.specularColor.set(values.specularColor);
+      phys.reflectivity = values.reflectivity;
       phys.clearcoat = values.clearcoat;
       phys.clearcoatRoughness = values.clearcoatRoughness;
+      phys.sheen = values.sheen;
+      phys.sheenRoughness = values.sheenRoughness;
+      phys.sheenColor.set(values.sheenColor);
+      phys.iridescence = values.iridescence;
+      phys.iridescenceIOR = values.iridescenceIOR;
+      phys.iridescenceThicknessRange = [100, values.iridescenceThickness];
+      phys.anisotropy = values.anisotropy;
+      phys.anisotropyRotation = values.anisotropyRotation;
     }
 
     mat.needsUpdate = true;

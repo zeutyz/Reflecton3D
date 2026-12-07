@@ -1,6 +1,11 @@
+import { useState } from 'react';
 import { Check, Copy, Download, Eye, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
+import {
+  MATERIAL_PRESETS,
+  type MaterialPresetCategory,
+} from '@/engine/MaterialPresets';
 import type { MaterialEditableValues } from '@/types/lab';
 import { CollapsibleSection } from '@/components/blender/CollapsibleSection';
 import { PropertyScrubber } from '@/components/blender/PropertyScrubber';
@@ -10,6 +15,8 @@ import { cn } from '@/utils/cn';
 export interface MaterialInspectorProps {
   onSelectMaterial: (uuid: string) => void;
   onCreateMaterial: () => void;
+  onCreateMaterialFromPreset: (presetId: string) => void;
+  onApplyPreset: (materialUuid: string, presetId: string) => void;
   onAssignMaterial: (uuid: string) => void;
   onUpdateProperty: <K extends keyof MaterialEditableValues>(
     uuid: string,
@@ -25,9 +32,19 @@ export interface MaterialInspectorProps {
   onCopyMaterialDiff: () => Promise<void>;
 }
 
+const PRESET_CATEGORIES: { id: 'all' | MaterialPresetCategory; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'glass', label: 'Glass' },
+  { id: 'metal', label: 'Metal' },
+  { id: 'glossy', label: 'Glossy' },
+  { id: 'translucent', label: 'Translucent' },
+];
+
 export function MaterialInspector({
   onSelectMaterial,
   onCreateMaterial,
+  onCreateMaterialFromPreset,
+  onApplyPreset,
   onAssignMaterial,
   onUpdateProperty,
   onResetProperty,
@@ -44,6 +61,8 @@ export function MaterialInspector({
   const selectedMeshData = useLabStore((s) => s.selectedMeshData);
   const editMode = useLabStore((s) => s.editMode);
   const isComparingOriginal = useLabStore((s) => s.isComparingOriginal);
+
+  const [presetFilter, setPresetFilter] = useState<'all' | MaterialPresetCategory>('glass');
 
   const activeMat =
     materials.find((m) => m.uuid === selectedMaterialUuid) ?? materials[0] ?? null;
@@ -63,6 +82,15 @@ export function MaterialInspector({
   const isMod = (key: keyof MaterialEditableValues) => activeMat.modifiedKeys.includes(key);
   const hasEmissiveActive =
     activeMat.values.emissive.toLowerCase() !== '#000000' || activeMat.hasEmissiveMap;
+  const hasGlassActive = activeMat.values.transmission > 0.01;
+  const hasSheenActive = activeMat.values.sheen > 0.01;
+  const hasSpecialOpticsActive =
+    activeMat.values.iridescence > 0.01 || activeMat.values.anisotropy > 0.01;
+
+  const filteredPresets =
+    presetFilter === 'all'
+      ? MATERIAL_PRESETS
+      : MATERIAL_PRESETS.filter((p) => p.category === presetFilter);
 
   const mapBadges = [
     activeMat.hasColorMap && 'Albedo',
@@ -74,7 +102,7 @@ export function MaterialInspector({
 
   return (
     <div className="space-y-2 p-2">
-      {/* Material Slot List (Blender Material Slots style) */}
+      {/* Material Slot List (Blender Material Slots + New + Assign) */}
       <CollapsibleSection
         title="Material Slots"
         defaultOpen
@@ -190,8 +218,8 @@ export function MaterialInspector({
           </button>
         </div>
 
-        {/* Active Material Summary + Compare Original Bar */}
-        <div className="mt-2 flex items-center justify-between gap-1.5">
+        {/* Compare Original + Reset Selected */}
+        <div className="mt-1.5 flex items-center justify-between gap-1.5">
           <button
             type="button"
             aria-pressed={isComparingOriginal}
@@ -241,6 +269,75 @@ export function MaterialInspector({
         )}
       </CollapsibleSection>
 
+      {/* Studio Material Presets Library (Glass, Metal, Glossy, Translucent) */}
+      <CollapsibleSection title="Studio Material Presets" defaultOpen={false}>
+        <div className="mb-1.5 flex flex-wrap gap-0.5 rounded-[3px] border border-[#1d1d1d] bg-[#222222] p-0.5">
+          {PRESET_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setPresetFilter(cat.id)}
+              className={cn(
+                'flex-1 rounded-[2px] px-1.5 py-0.5 text-[10px] font-medium transition-colors',
+                presetFilter === cat.id
+                  ? 'bg-[#4772b3] text-white'
+                  : 'text-[#aaaaaa] hover:bg-white/[0.06] hover:text-white',
+              )}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-1">
+          {filteredPresets.map((preset) => (
+            <div
+              key={preset.id}
+              className="flex items-center justify-between gap-1.5 rounded-[3px] border border-[#383838] bg-[#313131] p-1.5"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="h-5 w-5 shrink-0 rounded-full border border-black/40 shadow-inner"
+                  style={{ background: preset.swatchGradient }}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[10.5px] font-medium text-[#e6e6e6]">
+                    {preset.name}
+                  </div>
+                  <div className="truncate text-[9.5px] text-[#959595]">{preset.description}</div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  title={`Apply "${preset.name}" to current material slot`}
+                  onClick={() => {
+                    onApplyPreset(activeMat.uuid, preset.id);
+                    toast.success(`Applied preset "${preset.name}"`);
+                  }}
+                  className="rounded-[2px] border border-[#4f4f4f] bg-[#3d3d3d] px-1.5 py-0.5 text-[10px] text-[#e5e5e5] hover:border-[#6a95db] hover:bg-[#4772b3] hover:text-white"
+                >
+                  Apply
+                </button>
+                <button
+                  type="button"
+                  title={`Create new material slot from "${preset.name}"`}
+                  onClick={() => {
+                    onCreateMaterialFromPreset(preset.id);
+                    toast.success(`Created "${preset.name}" slot (click Assign to apply)`);
+                  }}
+                  className="rounded-[2px] border border-[#454545] bg-[#2c2c2c] px-1 py-0.5 text-[10px] text-[#cccccc] hover:bg-[#3e3e3e] hover:text-white"
+                >
+                  +New
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </CollapsibleSection>
+
       {/* Core PBR Surface Properties */}
       <CollapsibleSection title="Surface (Principled PBR)" defaultOpen>
         <div className="space-y-1.5">
@@ -276,7 +373,6 @@ export function MaterialInspector({
             onReset={() => onResetProperty(activeMat.uuid, 'roughness')}
           />
 
-          {/* Conditional: Normal Scale only when a normal map is present */}
           {activeMat.hasNormalMap && (
             <PropertyScrubber
               label="Normal Scale"
@@ -304,8 +400,311 @@ export function MaterialInspector({
             onChange={(v) => onUpdateProperty(activeMat.uuid, 'opacity', v)}
             onReset={() => onResetProperty(activeMat.uuid, 'opacity')}
           />
+
+          <PropertyScrubber
+            label="EnvMap Reflection"
+            value={activeMat.values.envMapIntensity}
+            min={0}
+            max={4}
+            step={0.05}
+            precision={2}
+            defaultValue={activeMat.originalValues.envMapIntensity}
+            isModified={isMod('envMapIntensity')}
+            onChange={(v) => onUpdateProperty(activeMat.uuid, 'envMapIntensity', v)}
+            onReset={() => onResetProperty(activeMat.uuid, 'envMapIntensity')}
+          />
+
+          <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#3d3d3d] bg-[#333333] px-2 py-1 text-[11px] text-[#dcdcdc] hover:bg-[#3b3b3b]">
+            <span>Double-Sided (Thin Glass / Foliage)</span>
+            <input
+              type="checkbox"
+              checked={activeMat.values.doubleSided}
+              onChange={(e) => onUpdateProperty(activeMat.uuid, 'doubleSided', e.target.checked)}
+              className="h-3.5 w-3.5 accent-[#4772b3]"
+            />
+          </label>
         </div>
       </CollapsibleSection>
+
+      {/* Advanced Physical Controls — shown ONLY when applicable (MeshPhysicalMaterial) */}
+      {activeMat.isPhysical ? (
+        <>
+          <CollapsibleSection
+            title="Glass & Optical Volume"
+            defaultOpen={hasGlassActive || activeMat.wasUpgradedToPhysical}
+            badge={
+              activeMat.wasUpgradedToPhysical ? (
+                <span className="rounded-[2px] bg-[#4772b3]/30 px-1 text-[9.5px] text-[#8db6f5]">
+                  Physical
+                </span>
+              ) : null
+            }
+          >
+            <div className="space-y-1.5">
+              <PropertyScrubber
+                label="Transmission"
+                value={activeMat.values.transmission}
+                min={0}
+                max={1}
+                step={0.01}
+                precision={2}
+                defaultValue={activeMat.originalValues.transmission}
+                isModified={isMod('transmission')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'transmission', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'transmission')}
+              />
+              <PropertyScrubber
+                label="IOR"
+                value={activeMat.values.ior}
+                min={1.0}
+                max={2.333}
+                step={0.01}
+                precision={3}
+                defaultValue={activeMat.originalValues.ior}
+                isModified={isMod('ior')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'ior', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'ior')}
+              />
+              <PropertyScrubber
+                label="Thickness"
+                value={activeMat.values.thickness}
+                min={0}
+                max={5}
+                step={0.05}
+                precision={2}
+                defaultValue={activeMat.originalValues.thickness}
+                isModified={isMod('thickness')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'thickness', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'thickness')}
+              />
+              <PropertyScrubber
+                label="Dispersion (Prism)"
+                value={activeMat.values.dispersion}
+                min={0}
+                max={5}
+                step={0.05}
+                precision={2}
+                defaultValue={activeMat.originalValues.dispersion}
+                isModified={isMod('dispersion')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'dispersion', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'dispersion')}
+              />
+              <ColorSwatchPicker
+                label="Attenuation Color"
+                value={activeMat.values.attenuationColor}
+                isModified={isMod('attenuationColor')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'attenuationColor', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'attenuationColor')}
+              />
+              <PropertyScrubber
+                label="Attenuation Dist"
+                value={activeMat.values.attenuationDistance}
+                min={0.05}
+                max={10}
+                step={0.05}
+                precision={2}
+                defaultValue={activeMat.originalValues.attenuationDistance}
+                isModified={isMod('attenuationDistance')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'attenuationDistance', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'attenuationDistance')}
+              />
+            </div>
+          </CollapsibleSection>
+
+          <CollapsibleSection title="Glossy Clearcoat & Specular" defaultOpen={activeMat.values.clearcoat > 0.01}>
+            <div className="space-y-1.5">
+              <PropertyScrubber
+                label="Clearcoat"
+                value={activeMat.values.clearcoat}
+                min={0}
+                max={1}
+                step={0.01}
+                precision={2}
+                defaultValue={activeMat.originalValues.clearcoat}
+                isModified={isMod('clearcoat')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'clearcoat', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'clearcoat')}
+              />
+              {activeMat.values.clearcoat > 0.001 && (
+                <PropertyScrubber
+                  label="Coat Roughness"
+                  value={activeMat.values.clearcoatRoughness}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  precision={2}
+                  defaultValue={activeMat.originalValues.clearcoatRoughness}
+                  isModified={isMod('clearcoatRoughness')}
+                  onChange={(v) => onUpdateProperty(activeMat.uuid, 'clearcoatRoughness', v)}
+                  onReset={() => onResetProperty(activeMat.uuid, 'clearcoatRoughness')}
+                />
+              )}
+              <PropertyScrubber
+                label="Specular Intensity"
+                value={activeMat.values.specularIntensity}
+                min={0}
+                max={2}
+                step={0.02}
+                precision={2}
+                defaultValue={activeMat.originalValues.specularIntensity}
+                isModified={isMod('specularIntensity')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'specularIntensity', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'specularIntensity')}
+              />
+              <ColorSwatchPicker
+                label="Specular Tint"
+                value={activeMat.values.specularColor}
+                isModified={isMod('specularColor')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'specularColor', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'specularColor')}
+              />
+              <PropertyScrubber
+                label="Reflectivity"
+                value={activeMat.values.reflectivity}
+                min={0}
+                max={1}
+                step={0.01}
+                precision={2}
+                defaultValue={activeMat.originalValues.reflectivity}
+                isModified={isMod('reflectivity')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'reflectivity', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'reflectivity')}
+              />
+            </div>
+          </CollapsibleSection>
+
+          <CollapsibleSection title="Translucent Sheen" defaultOpen={hasSheenActive}>
+            <div className="space-y-1.5">
+              <PropertyScrubber
+                label="Sheen"
+                value={activeMat.values.sheen}
+                min={0}
+                max={1}
+                step={0.01}
+                precision={2}
+                defaultValue={activeMat.originalValues.sheen}
+                isModified={isMod('sheen')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'sheen', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'sheen')}
+              />
+              {activeMat.values.sheen > 0.001 && (
+                <>
+                  <PropertyScrubber
+                    label="Sheen Roughness"
+                    value={activeMat.values.sheenRoughness}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    precision={2}
+                    defaultValue={activeMat.originalValues.sheenRoughness}
+                    isModified={isMod('sheenRoughness')}
+                    onChange={(v) => onUpdateProperty(activeMat.uuid, 'sheenRoughness', v)}
+                    onReset={() => onResetProperty(activeMat.uuid, 'sheenRoughness')}
+                  />
+                  <ColorSwatchPicker
+                    label="Sheen Color"
+                    value={activeMat.values.sheenColor}
+                    isModified={isMod('sheenColor')}
+                    onChange={(v) => onUpdateProperty(activeMat.uuid, 'sheenColor', v)}
+                    onReset={() => onResetProperty(activeMat.uuid, 'sheenColor')}
+                  />
+                </>
+              )}
+            </div>
+          </CollapsibleSection>
+
+          <CollapsibleSection title="Iridescence & Anisotropy" defaultOpen={hasSpecialOpticsActive}>
+            <div className="space-y-1.5">
+              <PropertyScrubber
+                label="Iridescence"
+                value={activeMat.values.iridescence}
+                min={0}
+                max={1}
+                step={0.01}
+                precision={2}
+                defaultValue={activeMat.originalValues.iridescence}
+                isModified={isMod('iridescence')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'iridescence', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'iridescence')}
+              />
+              {activeMat.values.iridescence > 0.001 && (
+                <>
+                  <PropertyScrubber
+                    label="Iridescence IOR"
+                    value={activeMat.values.iridescenceIOR}
+                    min={1.0}
+                    max={2.333}
+                    step={0.01}
+                    precision={2}
+                    defaultValue={activeMat.originalValues.iridescenceIOR}
+                    isModified={isMod('iridescenceIOR')}
+                    onChange={(v) => onUpdateProperty(activeMat.uuid, 'iridescenceIOR', v)}
+                    onReset={() => onResetProperty(activeMat.uuid, 'iridescenceIOR')}
+                  />
+                  <PropertyScrubber
+                    label="Film Thickness"
+                    value={activeMat.values.iridescenceThickness}
+                    min={100}
+                    max={800}
+                    step={10}
+                    precision={0}
+                    unit="nm"
+                    defaultValue={activeMat.originalValues.iridescenceThickness}
+                    isModified={isMod('iridescenceThickness')}
+                    onChange={(v) => onUpdateProperty(activeMat.uuid, 'iridescenceThickness', v)}
+                    onReset={() => onResetProperty(activeMat.uuid, 'iridescenceThickness')}
+                  />
+                </>
+              )}
+              <PropertyScrubber
+                label="Anisotropy"
+                value={activeMat.values.anisotropy}
+                min={0}
+                max={1}
+                step={0.01}
+                precision={2}
+                defaultValue={activeMat.originalValues.anisotropy}
+                isModified={isMod('anisotropy')}
+                onChange={(v) => onUpdateProperty(activeMat.uuid, 'anisotropy', v)}
+                onReset={() => onResetProperty(activeMat.uuid, 'anisotropy')}
+              />
+              {activeMat.values.anisotropy > 0.001 && (
+                <PropertyScrubber
+                  label="Anisotropy Angle"
+                  value={activeMat.values.anisotropyRotation}
+                  min={0}
+                  max={6.283}
+                  step={0.05}
+                  precision={2}
+                  unit=" rad"
+                  defaultValue={activeMat.originalValues.anisotropyRotation}
+                  isModified={isMod('anisotropyRotation')}
+                  onChange={(v) => onUpdateProperty(activeMat.uuid, 'anisotropyRotation', v)}
+                  onReset={() => onResetProperty(activeMat.uuid, 'anisotropyRotation')}
+                />
+              )}
+            </div>
+          </CollapsibleSection>
+        </>
+      ) : (
+        <div className="rounded-[4px] border border-[#363636] bg-[#2a2a2a] p-2">
+          <div className="mb-1.5 text-[10.5px] text-[#9b9b9b]">
+            Optical glass, dispersion, attenuation, clearcoat, sheen, iridescence & anisotropy
+            require <span className="font-mono-tech text-[#cccccc]">MeshPhysicalMaterial</span>.
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onUpgradeToPhysical(activeMat.uuid);
+              toast.success(`Promoted "${activeMat.name}" to MeshPhysicalMaterial`);
+            }}
+            className="flex h-[24px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#4c4c4c] bg-[#363636] text-[11px] font-medium text-[#e2e2e2] hover:border-[#5685cc] hover:bg-[#424242]"
+          >
+            <Sparkles className="h-3 w-3 text-[#7aa8f0]" aria-hidden="true" />
+            <span>Convert to Physical Material</span>
+          </button>
+        </div>
+      )}
 
       {/* Emission Section */}
       <CollapsibleSection title="Emission" defaultOpen={hasEmissiveActive}>
@@ -334,108 +733,11 @@ export function MaterialInspector({
         </div>
       </CollapsibleSection>
 
-      {/* Advanced Physical Controls — shown ONLY when applicable (MeshPhysicalMaterial) */}
-      {activeMat.isPhysical ? (
-        <CollapsibleSection
-          title="Physical (Transmission & Coat)"
-          defaultOpen
-          badge={
-            activeMat.wasUpgradedToPhysical ? (
-              <span className="rounded-[2px] bg-[#4772b3]/30 px-1 text-[9.5px] text-[#8db6f5]">
-                Upgraded
-              </span>
-            ) : null
-          }
-        >
-          <div className="space-y-1.5">
-            <PropertyScrubber
-              label="Transmission"
-              value={activeMat.values.transmission}
-              min={0}
-              max={1}
-              step={0.01}
-              precision={2}
-              defaultValue={activeMat.originalValues.transmission}
-              isModified={isMod('transmission')}
-              onChange={(v) => onUpdateProperty(activeMat.uuid, 'transmission', v)}
-              onReset={() => onResetProperty(activeMat.uuid, 'transmission')}
-            />
-            <PropertyScrubber
-              label="IOR"
-              value={activeMat.values.ior}
-              min={1.0}
-              max={2.333}
-              step={0.01}
-              precision={3}
-              defaultValue={activeMat.originalValues.ior}
-              isModified={isMod('ior')}
-              onChange={(v) => onUpdateProperty(activeMat.uuid, 'ior', v)}
-              onReset={() => onResetProperty(activeMat.uuid, 'ior')}
-            />
-            <PropertyScrubber
-              label="Thickness"
-              value={activeMat.values.thickness}
-              min={0}
-              max={5}
-              step={0.05}
-              precision={2}
-              defaultValue={activeMat.originalValues.thickness}
-              isModified={isMod('thickness')}
-              onChange={(v) => onUpdateProperty(activeMat.uuid, 'thickness', v)}
-              onReset={() => onResetProperty(activeMat.uuid, 'thickness')}
-            />
-            <PropertyScrubber
-              label="Clearcoat"
-              value={activeMat.values.clearcoat}
-              min={0}
-              max={1}
-              step={0.01}
-              precision={2}
-              defaultValue={activeMat.originalValues.clearcoat}
-              isModified={isMod('clearcoat')}
-              onChange={(v) => onUpdateProperty(activeMat.uuid, 'clearcoat', v)}
-              onReset={() => onResetProperty(activeMat.uuid, 'clearcoat')}
-            />
-            {activeMat.values.clearcoat > 0.001 && (
-              <PropertyScrubber
-                label="Coat Roughness"
-                value={activeMat.values.clearcoatRoughness}
-                min={0}
-                max={1}
-                step={0.01}
-                precision={2}
-                defaultValue={activeMat.originalValues.clearcoatRoughness}
-                isModified={isMod('clearcoatRoughness')}
-                onChange={(v) => onUpdateProperty(activeMat.uuid, 'clearcoatRoughness', v)}
-                onReset={() => onResetProperty(activeMat.uuid, 'clearcoatRoughness')}
-              />
-            )}
-          </div>
-        </CollapsibleSection>
-      ) : (
-        <div className="rounded-[4px] border border-[#363636] bg-[#2a2a2a] p-2">
-          <div className="mb-1.5 text-[10.5px] text-[#9b9b9b]">
-            Advanced optical controls (Transmission, IOR, Thickness, Clearcoat) apply to{' '}
-            <span className="font-mono-tech text-[#cccccc]">MeshPhysicalMaterial</span>.
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              onUpgradeToPhysical(activeMat.uuid);
-              toast.success(`Promoted "${activeMat.name}" to MeshPhysicalMaterial`);
-            }}
-            className="flex h-[24px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#4c4c4c] bg-[#363636] text-[11px] font-medium text-[#e2e2e2] hover:border-[#5685cc] hover:bg-[#424242]"
-          >
-            <Sparkles className="h-3 w-3 text-[#7aa8f0]" aria-hidden="true" />
-            <span>Convert to Physical Material (Temporary)</span>
-          </button>
-        </div>
-      )}
-
       {/* Non-Destructive Export Footer */}
       <div className="rounded-[4px] border border-[#222222] bg-[#242424] p-2">
         <div className="mb-2 text-[10px] text-[#909090]">
-          Adjustments are non-destructive and do not alter your source file on disk.
+          All glTF KHR material extensions export cleanly into a new .GLB without altering your
+          original file.
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           <button

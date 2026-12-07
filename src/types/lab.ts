@@ -87,11 +87,32 @@ export interface MaterialEditableValues {
   emissive: string; // #rrggbb sRGB
   emissiveIntensity: number; // 0..5
   opacity: number; // 0..1
-  transmission: number; // 0..1 (MeshPhysicalMaterial)
-  ior: number; // 1.0..2.333 (MeshPhysicalMaterial)
-  thickness: number; // 0..5 (MeshPhysicalMaterial)
-  clearcoat: number; // 0..1 (MeshPhysicalMaterial)
-  clearcoatRoughness: number; // 0..1 (MeshPhysicalMaterial)
+  envMapIntensity: number; // 0..4
+  doubleSided: boolean; // DoubleSide vs FrontSide (crucial for thin glass)
+  // Physical Glass & Optical Volume
+  transmission: number; // 0..1
+  ior: number; // 1.0..2.333
+  thickness: number; // 0..5
+  attenuationColor: string; // #rrggbb
+  attenuationDistance: number; // 0.05..10
+  dispersion: number; // 0..5 (chromatic aberration)
+  // Specular & Reflections
+  specularIntensity: number; // 0..2
+  specularColor: string; // #rrggbb
+  reflectivity: number; // 0..1
+  // Glossy Clearcoat
+  clearcoat: number; // 0..1
+  clearcoatRoughness: number; // 0..1
+  // Translucent / Fabric Sheen
+  sheen: number; // 0..1
+  sheenRoughness: number; // 0..1
+  sheenColor: string; // #rrggbb
+  // Iridescence & Brushed Anisotropy
+  iridescence: number; // 0..1
+  iridescenceIOR: number; // 1.0..2.333
+  iridescenceThickness: number; // 100..800 nm
+  anisotropy: number; // 0..1
+  anisotropyRotation: number; // 0..6.283 rad
 }
 
 export interface MaterialInfo {
@@ -115,7 +136,10 @@ export interface MaterialDiffEntry {
   materialName: string;
   materialType: string;
   upgradedToPhysical: boolean;
-  changes: Record<string, { original: string | number; current: string | number }>;
+  changes: Record<
+    string,
+    { original: string | number | boolean; current: string | number | boolean }
+  >;
 }
 
 export interface LightingState {
