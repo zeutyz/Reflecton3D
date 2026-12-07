@@ -37,7 +37,7 @@ export type CameraViewPreset = 'front' | 'back' | 'right' | 'left' | 'top' | 'bo
 
 export type LoopMode = 'repeat' | 'once' | 'pingpong';
 
-export type PropertiesTabId = 'material' | 'mesh' | 'world' | 'camera' | 'diagnostics';
+export type PropertiesTabId = 'material' | 'mesh' | 'animation' | 'world' | 'camera' | 'diagnostics';
 
 export type InteractionMode = 'object' | 'edit';
 
@@ -188,12 +188,27 @@ export interface AnimationClipInfo {
   name: string;
   duration: number;
   trackCount: number;
+  animatedObjectCount: number;
   estimatedFps: number | null;
+  isSplitGenerated?: boolean;
+}
+
+export interface AnimationTrackGroupInfo {
+  targetName: string;
+  channels: string[];
+  trackCount: number;
+  keyframeCount: number;
+  startTime: number;
+  endTime: number;
+  muted: boolean;
 }
 
 export interface AnimationState {
   clips: AnimationClipInfo[];
   activeClipIndex: number | null;
+  layeredClipIndices: number[];
+  trackGroups: AnimationTrackGroupInfo[];
+  soloObjectName: string | null;
   isPlaying: boolean;
   speed: number; // 0.25 | 0.5 | 1 | 2
   loopMode: LoopMode;

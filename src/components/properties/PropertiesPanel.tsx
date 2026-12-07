@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, Camera, Globe, Palette, Triangle } from 'lucide-react';
+import { Activity, Camera, Clapperboard, Globe, Palette, Triangle } from 'lucide-react';
 import { useLabStore } from '@/store/useLabStore';
 import type { PropertiesTabId } from '@/types/lab';
 import { cn } from '@/utils/cn';
@@ -7,6 +7,7 @@ import { cn } from '@/utils/cn';
 export interface PropertiesPanelProps {
   materialContent: React.ReactNode;
   meshContent: React.ReactNode;
+  animationContent: React.ReactNode;
   worldContent: React.ReactNode;
   cameraContent: React.ReactNode;
   diagnosticsContent: React.ReactNode;
@@ -34,6 +35,13 @@ const TABS: {
     accentClass: 'text-[#62b886]',
   },
   {
+    id: 'animation',
+    label: 'Animation',
+    title: 'Animation & Action Editor',
+    icon: Clapperboard,
+    accentClass: 'text-[#86b3f5]',
+  },
+  {
     id: 'world',
     label: 'World',
     title: 'World & Lighting',
@@ -59,6 +67,7 @@ const TABS: {
 export function PropertiesPanel({
   materialContent,
   meshContent,
+  animationContent,
   worldContent,
   cameraContent,
   diagnosticsContent,
@@ -120,6 +129,7 @@ export function PropertiesPanel({
         <div role="tabpanel" className="bl-scroll min-h-0 flex-1 overflow-y-auto bg-[#282828]">
           {activeTab === 'material' && materialContent}
           {activeTab === 'mesh' && meshContent}
+          {activeTab === 'animation' && animationContent}
           {activeTab === 'world' && worldContent}
           {activeTab === 'camera' && cameraContent}
           {activeTab === 'diagnostics' && diagnosticsContent}

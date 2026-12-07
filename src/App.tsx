@@ -14,6 +14,7 @@ import { OutlinerPanel } from '@/components/outliner/OutlinerPanel';
 import { PropertiesPanel } from '@/components/properties/PropertiesPanel';
 import { MaterialInspector } from '@/components/properties/MaterialInspector';
 import { MeshDataInspector } from '@/components/properties/MeshDataInspector';
+import { AnimationInspector } from '@/components/properties/AnimationInspector';
 import { LightingInspector } from '@/components/properties/LightingInspector';
 import { CameraInspector } from '@/components/properties/CameraInspector';
 import { DiagnosticsPanel } from '@/components/properties/DiagnosticsPanel';
@@ -371,6 +372,30 @@ export function App() {
               onDownloadBakedPng={(uuid) => {
                 const ok = engineRef.current?.downloadBakedTexturePng(uuid);
                 if (ok) toast.success('Downloaded pre-baked PNG texture');
+              }}
+            />
+          }
+          animationContent={
+            <AnimationInspector
+              onSelectClip={(index, autoPlay) =>
+                engineRef.current?.selectAnimationClip(index, autoPlay)
+              }
+              onToggleLayeredClip={(index) =>
+                engineRef.current?.toggleLayeredAnimationClip(index)
+              }
+              onTogglePlay={() => engineRef.current?.toggleAnimationPlay()}
+              onStop={() => engineRef.current?.stopAnimation()}
+              onSetSpeed={(speed) => engineRef.current?.setAnimationSpeed(speed)}
+              onSetLoopMode={(mode) => engineRef.current?.setAnimationLoopMode(mode)}
+              onSeek={(time) => engineRef.current?.seekAnimation(time)}
+              onToggleMuteObject={(target) =>
+                engineRef.current?.toggleMuteAnimationObject(target)
+              }
+              onToggleSoloObject={(target) =>
+                engineRef.current?.toggleSoloAnimationObject(target)
+              }
+              onSplitActiveClip={(trim) => {
+                engineRef.current?.splitActiveAnimationByObject(trim);
               }}
             />
           }

@@ -111,6 +111,9 @@ export const INITIAL_VIEWPORT: ViewportSettings = {
 export const INITIAL_ANIMATION: AnimationState = {
   clips: [],
   activeClipIndex: null,
+  layeredClipIndices: [],
+  trackGroups: [],
+  soloObjectName: null,
   isPlaying: false,
   speed: 1,
   loopMode: 'repeat',

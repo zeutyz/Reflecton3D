@@ -790,9 +790,39 @@ export class PreviewEngine {
   }
 
   // --- Animation Actions ---
-  public selectAnimationClip(index: number): void {
-    const state = this.animationManager.selectClip(index, true);
+  public selectAnimationClip(index: number, autoPlay?: boolean): void {
+    const state = this.animationManager.selectClip(index, autoPlay);
     useLabStore.getState().setAnimation(state);
+  }
+
+  public toggleLayeredAnimationClip(index: number): void {
+    const state = this.animationManager.toggleLayeredClip(index);
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public toggleMuteAnimationObject(targetName: string): void {
+    const state = this.animationManager.toggleMuteObject(targetName);
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public toggleSoloAnimationObject(targetName: string): void {
+    const state = this.animationManager.toggleSoloObject(targetName);
+    useLabStore.getState().setAnimation(state);
+  }
+
+  public splitActiveAnimationByObject(trimToActiveWindow = true): number {
+    const { createdCount, state } =
+      this.animationManager.splitActiveClipByObject(trimToActiveWindow);
+    useLabStore.getState().setAnimation(state);
+    if (this.assetRoot && this.currentMetadata) {
+      const staticDiag = collectStaticDiagnostics(
+        this.assetRoot,
+        this.animationManager.getClips(),
+        this.currentMetadata,
+      );
+      useLabStore.setState({ diagnosticsStatic: staticDiag });
+    }
+    return createdCount;
   }
 
   public toggleAnimationPlay(): void {
