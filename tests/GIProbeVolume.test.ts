@@ -105,9 +105,9 @@ describe('GIProbeVolumeManager', () => {
     expect(state.density).toEqual([3, 3, 3]);
     expect(state.probeCount).toBe(27);
     expect(state.isBaked).toBe(false);
-    // X span = 2 + 2*0.5 = 3, Z span = 2 + 2*0.5 = 3, Y span = 4 + 0.5 = 4.5
+    // X span = 2 + 2*0.5 = 3, Z span = 2 + 2*0.5 = 3, Y span = 4 + 0.5 - 0.06 floor lift = 4.44
     expect(state.boundsSize[0]).toBeCloseTo(3.0, 1);
-    expect(state.boundsSize[1]).toBeCloseTo(4.5, 1);
+    expect(state.boundsSize[1]).toBeCloseTo(4.44, 1);
     expect(state.boundsSize[2]).toBeCloseTo(3.0, 1);
     expect(state.boundsCenter[0]).toBeCloseTo(1.0, 1);
     expect(state.boundsCenter[2]).toBeCloseTo(-1.0, 1);
@@ -115,13 +115,38 @@ describe('GIProbeVolumeManager', () => {
     const lowDensity = mgr.setDensity([2, 2, 2]);
     expect(lowDensity.probeCount).toBe(8);
 
-    const highDensity = mgr.setDensity([4, 4, 4]);
-    expect(highDensity.probeCount).toBe(64);
+    const highDensity = mgr.setDensity([6, 4, 5]);
+    expect(highDensity.probeCount).toBe(120);
+
+    // Safety cap keeps huge densities bounded <= 512 probes
+    const capped = mgr.setDensity([12, 12, 12]);
+    expect(capped.probeCount).toBeLessThanOrEqual(512);
 
     const hidden = mgr.setVisible(false);
     expect(hidden.visible).toBe(false);
     expect(mgr.visualGroup.visible).toBe(false);
 
+    mgr.dispose();
+  });
+
+  it('increases multi-bounce indirect irradiance when Bounce Passes > 1', async () => {
+    const scene = new THREE.Scene();
+    const mgr = new GIProbeVolumeManager(scene, null);
+    mgr.autoFitToTargets([], 0.35);
+    mgr.setDensity([3, 3, 3]);
+    const sun = makeSunLight({ intensity: 4.0 });
+
+    mgr.setBounces(1);
+    await mgr.bakeVolume({ lighting: { ...INITIAL_LIGHTING, preset: 'none' }, lights: [sun] });
+    const singleBounce = mgr.sampleIrradiance(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0));
+
+    mgr.setBounces(3);
+    await mgr.bakeVolume({ lighting: { ...INITIAL_LIGHTING, preset: 'none' }, lights: [sun] });
+    const multiBounce = mgr.sampleIrradiance(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0));
+
+    expect(multiBounce.r + multiBounce.g + multiBounce.b).toBeGreaterThan(
+      singleBounce.r + singleBounce.g + singleBounce.b,
+    );
     mgr.dispose();
   });
 

@@ -225,6 +225,31 @@ export function WorldInspector({
                 defaultValue={0}
                 onChange={(envRotation) => onUpdateLighting({ envRotation })}
               />
+              {lighting.preset !== 'none' && !lighting.customEnvName && (
+                <div className="space-y-1 border-t border-[#363636] pt-1.5">
+                  <label className="flex cursor-pointer items-center justify-between text-[10.5px] text-[#d4d4d4]">
+                    <span>Preset Fill Rig</span>
+                    <input
+                      type="checkbox"
+                      checked={lighting.presetRigEnabled}
+                      onChange={(e) => onUpdateLighting({ presetRigEnabled: e.target.checked })}
+                      className="h-3.5 w-3.5 accent-[#4772b3]"
+                    />
+                  </label>
+                  {lighting.presetRigEnabled && (
+                    <PropertyScrubber
+                      label="Rig Power"
+                      value={lighting.lightIntensity}
+                      min={0}
+                      max={3.0}
+                      step={0.05}
+                      precision={2}
+                      defaultValue={1.2}
+                      onChange={(lightIntensity) => onUpdateLighting({ lightIntensity })}
+                    />
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </CollapsibleSection>
@@ -238,25 +263,31 @@ export function WorldInspector({
             aria-label="Background Mode"
             className="grid grid-cols-3 overflow-hidden rounded-[3px] border border-[#1d1d1d] bg-[#242424] p-0.5"
           >
-            {BACKGROUND_MODES.map((m) => (
-              <button
-                key={m.value}
-                type="button"
-                aria-pressed={lighting.backgroundMode === m.value}
-                onClick={() => onUpdateLighting({ backgroundMode: m.value })}
-                className={cn(
-                  'h-[22px] rounded-[2px] text-[10.5px] font-medium transition-colors',
-                  lighting.backgroundMode === m.value
-                    ? 'bg-[#4772b3] text-white'
-                    : 'text-[#bdbdbd] hover:bg-white/[0.06] hover:text-white',
-                )}
-              >
-                {m.label}
-              </button>
-            ))}
+            {BACKGROUND_MODES.map((m) => {
+              const envUnavailable =
+                m.value === 'environment' && lighting.preset === 'none' && !lighting.customEnvName;
+              return (
+                <button
+                  key={m.value}
+                  type="button"
+                  disabled={envUnavailable}
+                  aria-pressed={lighting.backgroundMode === m.value}
+                  onClick={() => onUpdateLighting({ backgroundMode: m.value })}
+                  className={cn(
+                    'h-[22px] rounded-[2px] text-[10.5px] font-medium transition-colors disabled:opacity-40',
+                    lighting.backgroundMode === m.value
+                      ? 'bg-[#4772b3] text-white'
+                      : 'text-[#bdbdbd] hover:bg-white/[0.06] hover:text-white',
+                  )}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
           </div>
 
-          {(lighting.backgroundMode === 'solid' || lighting.preset === 'none') && (
+          {(lighting.backgroundMode === 'solid' ||
+            (lighting.preset === 'none' && !lighting.customEnvName && lighting.backgroundMode !== 'transparent')) && (
             <ColorSwatchPicker
               label="Solid Color"
               value={lighting.backgroundColor}

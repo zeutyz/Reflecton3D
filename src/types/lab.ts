@@ -62,6 +62,7 @@ export interface GIProbeVolumeState {
   visible: boolean;
   density: [number, number, number];
   margin: number;
+  bounces: number;
   bounceIntensity: number;
   probeCount: number;
   isBaked: boolean;

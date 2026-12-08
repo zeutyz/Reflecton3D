@@ -27,10 +27,11 @@ export interface GIBakeInspectorProps {
   onUpdateGIProbeVolume: (patch: {
     density?: [number, number, number];
     margin?: number;
+    bounces?: number;
     visible?: boolean;
     bounceIntensity?: number;
   }) => void;
-  onBakeGIProbes: () => Promise<void>;
+  onBakeGIProbes: () => Promise<{ probeCount: number } | undefined>;
   onClearGIProbes: () => void;
   onUpdateRenderQuality: (patch: Partial<RenderQualityState>) => void;
   onRebakeContactShadow: () => void;
@@ -58,9 +59,10 @@ const BAKE_MODES: { id: SceneBakeMode; title: string; desc: string }[] = [
 ];
 
 const DENSITY_PRESETS: { label: string; density: [number, number, number] }[] = [
-  { label: '2×2×2', density: [2, 2, 2] },
-  { label: '3×3×3', density: [3, 3, 3] },
-  { label: '4×4×4', density: [4, 4, 4] },
+  { label: '2³', density: [2, 2, 2] },
+  { label: '3³', density: [3, 3, 3] },
+  { label: '4³', density: [4, 4, 4] },
+  { label: '6×4×6', density: [6, 4, 6] },
 ];
 
 /**
@@ -90,8 +92,9 @@ export function GIBakeInspector({
   const handleCalculateProbes = async () => {
     setIsBakingProbes(true);
     try {
-      await onBakeGIProbes();
-      toast.success(`Calculated Global Illumination across ${giVolume.probeCount || 27} 3D probes!`);
+      const res = await onBakeGIProbes();
+      const count = res?.probeCount ?? useLabStore.getState().giVolume.probeCount;
+      toast.success(`Calculated Global Illumination across ${count} 3D probes (${giVolume.bounces} bounce passes)!`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to calculate GI probes');
     } finally {
@@ -177,11 +180,11 @@ export function GIBakeInspector({
           {giVolume.active && (
             <div className="space-y-2 rounded-[3px] border border-[#3a3a3a] bg-[#242424] p-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-[#b8b8b8]">Probe Density</span>
+                <span className="text-[10px] text-[#b8b8b8]">Probe Density (X · Y · Z)</span>
                 <div
                   role="group"
-                  aria-label="GI Probe Grid Density"
-                  className="grid grid-cols-3 gap-0.5 rounded-[2px] bg-[#1a1a1a] p-0.5"
+                  aria-label="GI Probe Grid Quick Density"
+                  className="grid grid-cols-4 gap-0.5 rounded-[2px] bg-[#1a1a1a] p-0.5"
                 >
                   {DENSITY_PRESETS.map((p) => {
                     const active =
@@ -195,7 +198,7 @@ export function GIBakeInspector({
                         aria-pressed={active}
                         onClick={() => onUpdateGIProbeVolume({ density: p.density })}
                         className={cn(
-                          'font-mono-tech rounded-[2px] px-1.5 py-0.5 text-[9.5px]',
+                          'font-mono-tech rounded-[2px] px-1 py-0.5 text-[9px]',
                           active ? 'bg-[#4772b3] text-white' : 'text-[#9e9e9e] hover:text-white',
                         )}
                       >
@@ -205,6 +208,38 @@ export function GIBakeInspector({
                   })}
                 </div>
               </div>
+
+              <div className="grid grid-cols-3 gap-1">
+                {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                  <PropertyScrubber
+                    key={`gi-density-${axis}`}
+                    label={axis}
+                    value={giVolume.density[idx]}
+                    min={1}
+                    max={12}
+                    step={1}
+                    precision={0}
+                    defaultValue={3}
+                    showFill={false}
+                    onChange={(v) => {
+                      const next: [number, number, number] = [...giVolume.density];
+                      next[idx] = Math.round(v);
+                      onUpdateGIProbeVolume({ density: next });
+                    }}
+                  />
+                ))}
+              </div>
+
+              <PropertyScrubber
+                label="Bounce Passes"
+                value={giVolume.bounces}
+                min={1}
+                max={4}
+                step={1}
+                precision={0}
+                defaultValue={2}
+                onChange={(bounces) => onUpdateGIProbeVolume({ bounces: Math.round(bounces) })}
+              />
 
               <PropertyScrubber
                 label="Volume Margin"

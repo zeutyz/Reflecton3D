@@ -187,10 +187,12 @@ const HDR_GRADE_FRAGMENT = /* glsl */ `
     vec4 texel = texture2D(uEnvMap, vUv);
     vec3 col = max(texel.rgb, vec3(0.0));
     // Preserve linear HDR highlights (>1.0) while pivoting contrast smoothly around 0.18 mid-gray
+    // Clamp before FP16 write to prevent +Inf/NaN corruption during PMREM mipmap convolution
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = max(mix(vec3(luma), col, uSaturation), vec3(0.0));
     col = max(pow(max(col / 0.18, vec3(0.0)), vec3(uContrast)) * 0.18, vec3(0.0));
     col *= uTint;
+    col = min(col, vec3(1000.0));
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -400,6 +402,8 @@ export class LightingManager {
     const meta = LIGHTING_PRESETS[presetId];
     this.state.preset = presetId;
     this.state.customEnvName = null;
+    // Clear stale GI Probe cubemap override when switching World presets!
+    this.externalEnvOverride = null;
     if (resetExposure) {
       this.state.exposure = meta.defaultExposure;
       this.state.backgroundColor = meta.defaultBgColor;
@@ -456,8 +460,12 @@ export class LightingManager {
       }
       this.rawCustomEquirect = equirectTexture;
       this.state.customEnvName = file.name;
+      // Clear stale GI override and mute hidden preset rig so custom HDRI lights the scene cleanly
+      this.externalEnvOverride = null;
+      this.state.presetRigEnabled = false;
 
       this.rebuildEnvironmentPmrem();
+      this.applyLightIntensities();
       this.applyEnvRotation();
       this.applyRendererAndBackground();
 
@@ -471,6 +479,16 @@ export class LightingManager {
     return this.applyPreset(this.state.preset, false);
   }
 
+  private shadowsForceDisabledByTier = false;
+  private envIntensityMultiplierByTier = 1.0;
+
+  public setTierLightingOverrides(shadowsDisabled: boolean, envMultiplier = 1.0): void {
+    this.shadowsForceDisabledByTier = shadowsDisabled;
+    this.envIntensityMultiplierByTier = envMultiplier;
+    this.applyLightIntensities();
+    this.applyRendererAndBackground();
+  }
+
   public updateSettings(patch: Partial<LightingState>): LightingState {
     const gradeChanged =
       (patch.envSaturation !== undefined &&
@@ -481,6 +499,8 @@ export class LightingManager {
 
     this.state = { ...this.state, ...patch };
     if (gradeChanged) {
+      // Grading changes immediately show the freshly graded World IBL rather than stale GI cubemap
+      this.externalEnvOverride = null;
       this.rebuildEnvironmentPmrem();
     }
     this.applyLightIntensities();
@@ -610,35 +630,45 @@ export class LightingManager {
     this.externalEnvOverride = envTexture;
     this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
     this.applyLightIntensities();
+    this.applyEnvRotation();
   }
 
   public getBaseEnvironmentTexture(): THREE.Texture | null {
     return this.activeEnvTexture;
   }
 
+  public hasWorldEnvironment(): boolean {
+    return this.state.preset !== 'none' || Boolean(this.rawCustomEquirect);
+  }
+
   private applyLightIntensities(): void {
     const meta = LIGHTING_PRESETS[this.state.preset];
     const hasPresetLights = this.state.preset !== 'none' && this.state.presetRigEnabled;
     const scale = hasPresetLights ? this.state.lightIntensity : 0;
+    const shadowsAllowed = this.state.shadowsEnabled && !this.shadowsForceDisabledByTier;
     this.lightRigGroup.visible = hasPresetLights;
     this.keyLight.intensity = meta.keyIntensity * scale;
-    this.keyLight.castShadow = hasPresetLights && this.state.shadowsEnabled;
+    this.keyLight.castShadow = hasPresetLights && shadowsAllowed;
     this.fillLight.intensity = meta.fillIntensity * scale;
     this.rimLight.intensity = meta.rimIntensity * scale;
     this.hemiLight.intensity = meta.hemiIntensity * scale;
-    this.scene.environmentIntensity =
-      this.state.preset === 'none' && !this.externalEnvOverride ? 0 : this.state.environmentIntensity;
+    const hasEnv = this.hasWorldEnvironment() || Boolean(this.externalEnvOverride);
+    this.scene.environmentIntensity = hasEnv
+      ? this.state.environmentIntensity * this.envIntensityMultiplierByTier
+      : 0;
   }
 
   private applyEnvRotation(): void {
     const rad = THREE.MathUtils.degToRad(this.state.envRotation);
-    this.scene.environmentRotation.set(0, rad, 0);
+    // Avoid double-rotating world-space captured GI Probe cubemaps!
+    this.scene.environmentRotation.set(0, this.externalEnvOverride ? 0 : rad, 0);
     this.scene.backgroundRotation.set(0, rad, 0);
     this.lightRigGroup.rotation.y = rad;
   }
 
   private applyRendererAndBackground(): void {
-    this.renderer.shadowMap.enabled = this.state.shadowsEnabled;
+    this.renderer.shadowMap.enabled =
+      this.state.shadowsEnabled && !this.shadowsForceDisabledByTier;
     this.renderer.toneMapping = TONE_MAPPING_MAP[this.state.toneMapping];
     this.renderer.toneMappingExposure = this.state.exposure;
 
@@ -651,7 +681,7 @@ export class LightingManager {
     } else {
       this.scene.background = this.activeEnvTexture;
       this.scene.backgroundBlurriness = this.state.customEnvName ? 0.04 : 0.08;
-      this.scene.backgroundIntensity = Math.max(0.25, this.state.environmentIntensity * 0.85);
+      this.scene.backgroundIntensity = Math.max(0, this.state.environmentIntensity * 0.85);
       this.renderer.setClearColor(0x1d1d1d, 1);
     }
   }

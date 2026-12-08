@@ -1,5 +1,6 @@
 import {
   Copy,
+  Crosshair,
   Eye,
   EyeOff,
   Flashlight,
@@ -25,6 +26,7 @@ export interface LightingInspectorProps {
   onSelectObject: (uuid: string) => void;
   onUpdateLight: (uuid: string, patch: Partial<SceneLightInfo>) => void;
   onUpdateLighting: (patch: Partial<ReturnType<typeof useLabStore.getState>['lighting']>) => void;
+  onAimLightAtCenter: (uuid: string) => void;
   onSetLightBeamLength: (length: LightBeamLength) => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
@@ -48,6 +50,7 @@ export function LightingInspector({
   onSelectObject,
   onUpdateLight,
   onUpdateLighting,
+  onAimLightAtCenter,
   onSetLightBeamLength,
   onDuplicateSelected,
   onDeleteSelected,
@@ -93,6 +96,20 @@ export function LightingInspector({
               </button>
             ))}
           </div>
+
+          {/* Visible status banner when automatic Preset Rig lights are active */}
+          {lighting.preset !== 'none' && lighting.presetRigEnabled && (
+            <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#3e4b5c] bg-[#242a33] px-2 py-1 text-[10px] text-[#b9cde8]">
+              <span className="truncate">World Preset Fill Rig: ON</span>
+              <button
+                type="button"
+                onClick={() => onUpdateLighting({ presetRigEnabled: false })}
+                className="shrink-0 rounded-[2px] border border-[#52657d] bg-[#2f3b4a] px-1.5 py-0.5 text-[9.5px] font-medium text-white hover:bg-[#4772b3]"
+              >
+                Mute Rig
+              </button>
+            </div>
+          )}
 
           {sceneLights.length === 0 ? (
             <div className="rounded-[3px] border border-dashed border-[#3d3d3d] bg-[#232323] px-2.5 py-2.5 text-center text-[10.5px] text-[#8d8d8d]">
@@ -172,6 +189,16 @@ export function LightingInspector({
           defaultOpen
           rightSlot={
             <div className="flex items-center gap-0.5">
+              {activeLight.kind !== 'point' && (
+                <button
+                  type="button"
+                  title="Aim Light at Scene Center"
+                  onClick={() => onAimLightAtCenter(activeLight.uuid)}
+                  className="rounded-[2px] p-1 text-[#9ec4ff] hover:bg-white/10 hover:text-white"
+                >
+                  <Crosshair className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 title="Duplicate Light (Shift+D)"
@@ -192,59 +219,100 @@ export function LightingInspector({
           }
         >
           <div className="space-y-2">
-            <PropertyScrubber
-              label="Temperature"
-              value={activeLight.kelvin}
-              min={1800}
-              max={12000}
-              step={100}
-              precision={0}
-              unit="K"
-              defaultValue={5600}
-              isModified={activeLight.useKelvin && activeLight.kelvin !== 5600}
-              onChange={(kelvin) => onUpdateLight(activeLight.uuid, { kelvin, useKelvin: true })}
-              onReset={() => onUpdateLight(activeLight.uuid, { kelvin: 5600, useKelvin: true })}
-            />
-
-            <div className="grid grid-cols-3 gap-1">
-              {KELVIN_PRESETS.map((kp) => (
-                <button
-                  key={kp.kelvin}
-                  type="button"
-                  onClick={() =>
-                    onUpdateLight(activeLight.uuid, { kelvin: kp.kelvin, useKelvin: true })
-                  }
-                  className={cn(
-                    'flex h-[20px] items-center gap-1 rounded-[2px] border px-1 text-[9.5px]',
-                    activeLight.useKelvin && Math.abs(activeLight.kelvin - kp.kelvin) < 60
-                      ? 'border-[#5a84c4] bg-[#4772b3]/30 text-white'
-                      : 'border-[#3a3a3a] bg-[#242424] text-[#b8b8b8] hover:bg-[#333333]',
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: kp.hex }}
-                  />
-                  <span className="truncate">{kp.label}</span>
-                </button>
-              ))}
+            <div className="grid grid-cols-2 gap-0.5 rounded-[3px] border border-[#1d1d1d] bg-[#202020] p-0.5">
+              <button
+                type="button"
+                aria-pressed={activeLight.useKelvin}
+                onClick={() => onUpdateLight(activeLight.uuid, { useKelvin: true })}
+                className={cn(
+                  'h-[20px] rounded-[2px] text-[10px] font-medium transition-colors',
+                  activeLight.useKelvin
+                    ? 'bg-[#4772b3] text-white'
+                    : 'text-[#a8a8a8] hover:text-white',
+                )}
+              >
+                Kelvin (Physical)
+              </button>
+              <button
+                type="button"
+                aria-pressed={!activeLight.useKelvin}
+                onClick={() => onUpdateLight(activeLight.uuid, { useKelvin: false })}
+                className={cn(
+                  'h-[20px] rounded-[2px] text-[10px] font-medium transition-colors',
+                  !activeLight.useKelvin
+                    ? 'bg-[#4772b3] text-white'
+                    : 'text-[#a8a8a8] hover:text-white',
+                )}
+              >
+                Custom Color
+              </button>
             </div>
 
-            <ColorSwatchPicker
-              label="Color Tint"
-              value={activeLight.color}
-              onChange={(color) => onUpdateLight(activeLight.uuid, { color, useKelvin: false })}
-            />
+            {activeLight.useKelvin ? (
+              <>
+                <PropertyScrubber
+                  label="Temperature"
+                  value={activeLight.kelvin}
+                  min={1800}
+                  max={12000}
+                  step={100}
+                  precision={0}
+                  unit="K"
+                  defaultValue={5600}
+                  isModified={activeLight.kelvin !== 5600}
+                  onChange={(kelvin) => onUpdateLight(activeLight.uuid, { kelvin, useKelvin: true })}
+                  onReset={() => onUpdateLight(activeLight.uuid, { kelvin: 5600, useKelvin: true })}
+                />
+
+                <div className="grid grid-cols-3 gap-1">
+                  {KELVIN_PRESETS.map((kp) => (
+                    <button
+                      key={kp.kelvin}
+                      type="button"
+                      onClick={() =>
+                        onUpdateLight(activeLight.uuid, { kelvin: kp.kelvin, useKelvin: true })
+                      }
+                      className={cn(
+                        'flex h-[20px] items-center gap-1 rounded-[2px] border px-1 text-[9.5px]',
+                        Math.abs(activeLight.kelvin - kp.kelvin) < 60
+                          ? 'border-[#5a84c4] bg-[#4772b3]/30 text-white'
+                          : 'border-[#3a3a3a] bg-[#242424] text-[#b8b8b8] hover:bg-[#333333]',
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: kp.hex }}
+                      />
+                      <span className="truncate">{kp.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <ColorSwatchPicker
+                label="Color Tint"
+                value={activeLight.color}
+                onChange={(color) => onUpdateLight(activeLight.uuid, { color, useKelvin: false })}
+              />
+            )}
 
             <PropertyScrubber
               label="Intensity"
               value={activeLight.intensity}
               min={0}
-              max={activeLight.kind === 'spot' || activeLight.kind === 'point' ? 60 : 25}
-              step={0.1}
+              max={activeLight.kind === 'spot' || activeLight.kind === 'point' ? 250 : 30}
+              step={activeLight.kind === 'spot' || activeLight.kind === 'point' ? 0.5 : 0.1}
               precision={2}
-              defaultValue={activeLight.kind === 'sun' ? 2.4 : activeLight.kind === 'area' ? 5 : 15}
+              defaultValue={
+                activeLight.kind === 'sun'
+                  ? 2.4
+                  : activeLight.kind === 'area'
+                    ? 5
+                    : activeLight.kind === 'spot'
+                      ? 18
+                      : 12
+              }
               onChange={(intensity) => onUpdateLight(activeLight.uuid, { intensity })}
             />
 
@@ -303,17 +371,29 @@ export function LightingInspector({
             )}
 
             {(activeLight.kind === 'spot' || activeLight.kind === 'point') && (
-              <PropertyScrubber
-                label="Range"
-                value={activeLight.distance}
-                min={1}
-                max={60}
-                step={0.5}
-                precision={1}
-                unit="m"
-                defaultValue={20}
-                onChange={(distance) => onUpdateLight(activeLight.uuid, { distance })}
-              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <PropertyScrubber
+                  label="Range"
+                  value={activeLight.distance}
+                  min={0}
+                  max={80}
+                  step={0.5}
+                  precision={1}
+                  unit="m"
+                  defaultValue={activeLight.kind === 'spot' ? 22 : 16}
+                  onChange={(distance) => onUpdateLight(activeLight.uuid, { distance })}
+                />
+                <PropertyScrubber
+                  label="Decay"
+                  value={activeLight.decay}
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  precision={1}
+                  defaultValue={2}
+                  onChange={(decay) => onUpdateLight(activeLight.uuid, { decay })}
+                />
+              </div>
             )}
 
             {/* Simple Per-Light Cast Shadow Toggle */}
@@ -445,6 +525,16 @@ export function LightingInspector({
                 precision={1}
                 defaultValue={3}
                 onChange={(shadowRadius) => onUpdateLight(activeLight.uuid, { shadowRadius })}
+              />
+              <PropertyScrubber
+                label="Bias"
+                value={activeLight.shadowBias}
+                min={-0.005}
+                max={0.005}
+                step={0.0001}
+                precision={4}
+                defaultValue={-0.0004}
+                onChange={(shadowBias) => onUpdateLight(activeLight.uuid, { shadowBias })}
               />
             </div>
           )}

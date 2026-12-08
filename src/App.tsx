@@ -379,6 +379,7 @@ export function App() {
               onSelectObject={(uuid) => engineRef.current?.selectObject(uuid)}
               onUpdateLight={(uuid, patch) => engineRef.current?.updateSceneLight(uuid, patch)}
               onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
+              onAimLightAtCenter={(uuid) => engineRef.current?.aimLightAtCenter(uuid)}
               onSetLightBeamLength={(len) => engineRef.current?.setLightBeamLength(len)}
               onDuplicateSelected={() => {
                 const res = engineRef.current?.duplicateSelectedObject();
@@ -403,9 +404,7 @@ export function App() {
             <GIBakeInspector
               onAutoGenerateProbes={(scope) => engineRef.current?.autoGenerateGIProbes(scope)}
               onUpdateGIProbeVolume={(patch) => engineRef.current?.updateGIProbeVolume(patch)}
-              onBakeGIProbes={async () => {
-                await engineRef.current?.bakeGIProbeVolume();
-              }}
+              onBakeGIProbes={async () => engineRef.current?.bakeGIProbeVolume()}
               onClearGIProbes={() => engineRef.current?.clearGIProbeVolume()}
               onUpdateRenderQuality={(patch) => engineRef.current?.updateRenderQuality(patch)}
               onRebakeContactShadow={() => engineRef.current?.rebakeContactShadow()}

@@ -202,12 +202,9 @@ export class RenderPipeline {
   public resize(width: number, height: number): void {
     this.width = Math.max(width, 1);
     this.height = Math.max(height, 1);
+    // composer.setSize automatically scales all passes (including Bloom & GTAO) by pixelRatio!
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.composer.setSize(this.width, this.height);
-    this.bloomPass.resolution.set(this.width, this.height);
-    if (this.gtaoPass) {
-      this.gtaoPass.setSize(this.width, this.height);
-    }
   }
 
   public render(camera: THREE.Camera, allowPostProcessing: boolean): void {
@@ -229,9 +226,6 @@ export class RenderPipeline {
 
   private applyState(): void {
     this.renderer.transmissionResolutionScale = this.state.transmissionResolutionScale;
-    if (this.state.tier === 'basic-web') {
-      this.renderer.shadowMap.enabled = false;
-    }
 
     const gtaoActive = this.state.gtaoEnabled && this.state.tier !== 'basic-web';
     if (gtaoActive) {
@@ -251,14 +245,13 @@ export class RenderPipeline {
     this.bloomPass.radius = this.state.bloomRadius;
 
     this.contactShadows.updateOptions({
-      enabled: this.state.contactShadow,
+      enabled: this.state.contactShadow && this.state.tier !== 'basic-web',
       opacity: this.state.contactShadowOpacity,
       blur: this.state.contactShadowBlur,
       depth: this.state.contactShadowDepth,
     });
-    this.contactShadows.setVisible(
-      this.hasAsset && this.state.contactShadow && this.state.tier !== 'basic-web',
-    );
+    // Keep contactShadows.group visible whenever asset exists and tier !== basic-web so real-time shadowCatcher works even when Contact Shadow is unchecked!
+    this.contactShadows.setVisible(this.hasAsset && this.state.tier !== 'basic-web');
   }
 
   public dispose(): void {

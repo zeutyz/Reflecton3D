@@ -578,11 +578,17 @@ export class PreviewEngine {
   // --- Lighting & World Actions ---
   public selectLightingPreset(preset: LightingPresetId): void {
     const next = this.lightingManager.applyPreset(preset, true);
+    this.renderPipeline.contactShadows.setShadowCatcherAllowed(
+      next.shadowsEnabled && this.renderPipeline.getState().tier !== 'basic-web',
+    );
     useLabStore.getState().setLighting(next);
   }
 
   public updateLighting(patch: Partial<LightingState>): void {
     const next = this.lightingManager.updateSettings(patch);
+    this.renderPipeline.contactShadows.setShadowCatcherAllowed(
+      next.shadowsEnabled && this.renderPipeline.getState().tier !== 'basic-web',
+    );
     useLabStore.getState().setLighting(next);
   }
 
@@ -596,15 +602,34 @@ export class PreviewEngine {
     useLabStore.getState().setLighting(next);
   }
 
+  public aimLightAtCenter(uuid: string): void {
+    const center = new THREE.Vector3(0, 0.7, 0);
+    if (this.assetRoot) {
+      const box = new THREE.Box3().setFromObject(this.assetRoot);
+      if (!box.isEmpty()) box.getCenter(center);
+    }
+    const updated = this.sceneBuilder.aimLightAt(uuid, center);
+    if (!updated) return;
+    const store = useLabStore.getState();
+    store.setSceneElements(
+      this.sceneBuilder.getLightInfos(),
+      this.sceneBuilder.getPrimitiveInfos(),
+    );
+    const obj = this.sceneBuilder.getLightObject(uuid);
+    if (obj && store.selectedObjectUuid === uuid) {
+      store.setSelectedTransform(extractTransformSnapshot(obj, store.viewport.transformSpace));
+    }
+  }
+
   // --- Studio Ultra Render Pipeline & Web Target Tier Simulator ---
   public setRenderTier(tier: RenderTier): void {
     const next = this.renderPipeline.setTier(tier);
-    // Basic web tier simulates reduced IBL environment intensity without mutating user lighting slider
-    if (tier === 'basic-web') {
-      this.scene.environmentIntensity = Math.min(0.4, this.lightingManager.getState().environmentIntensity * 0.4);
-    } else {
-      this.scene.environmentIntensity = this.lightingManager.getState().environmentIntensity;
-    }
+    const isBasic = tier === 'basic-web';
+    // Synchronize shadowMap.enabled & reduced basic-web IBL cleanly via LightingManager
+    this.lightingManager.setTierLightingOverrides(isBasic, isBasic ? 0.4 : 1.0);
+    this.renderPipeline.contactShadows.setShadowCatcherAllowed(
+      this.lightingManager.getState().shadowsEnabled && !isBasic,
+    );
     useLabStore.getState().setRenderQuality(next);
   }
 
@@ -670,34 +695,51 @@ export class PreviewEngine {
     }
     if (targets.length === 0) {
       if (this.assetRoot) targets.push(this.assetRoot);
-      if (this.sceneBuilder.userPrimitivesGroup.children.length > 0) {
+      for (const child of this.sceneBuilder.userPrimitivesGroup.children) {
+        const kind = child.userData?.primitiveKind as string | undefined;
+        if (kind !== 'studio-floor' && kind !== 'cyclorama') {
+          targets.push(child);
+        }
+      }
+      if (targets.length === 0 && this.sceneBuilder.userPrimitivesGroup.children.length > 0) {
         targets.push(this.sceneBuilder.userPrimitivesGroup);
       }
     }
 
     const next = this.giVolume.autoFitToTargets(targets);
+    this.lightingManager.setExternalEnvironmentOverride(null);
     useLabStore.getState().setGIVolume(next);
   }
 
   public updateGIProbeVolume(patch: {
     density?: [number, number, number];
     margin?: number;
+    bounces?: number;
     visible?: boolean;
     bounceIntensity?: number;
   }): void {
+    const wasBaked = this.giVolume.getState().isBaked;
     if (patch.density) this.giVolume.setDensity(patch.density);
     if (patch.margin !== undefined) this.giVolume.setMargin(patch.margin);
+    if (patch.bounces !== undefined) this.giVolume.setBounces(patch.bounces);
     if (patch.visible !== undefined) this.giVolume.setVisible(patch.visible);
     if (patch.bounceIntensity !== undefined) {
       this.giVolume.setBounceIntensity(patch.bounceIntensity);
     }
-    useLabStore.getState().setGIVolume(this.giVolume.getState());
+    const next = this.giVolume.getState();
+    if (wasBaked && !next.isBaked) {
+      this.lightingManager.setExternalEnvironmentOverride(null);
+    }
+    useLabStore.getState().setGIVolume(next);
   }
 
   public async bakeGIProbeVolume(): Promise<{ probeCount: number }> {
     if (!this.giVolume.getState().active) {
       this.autoGenerateGIProbes('scene');
     }
+
+    // Restore base World environment before cubemap capture so recalculation never self-feeds!
+    this.lightingManager.setExternalEnvironmentOverride(null);
 
     const { state, envTexture } = await this.giVolume.bakeVolume({
       lighting: this.lightingManager.getState(),
@@ -706,6 +748,8 @@ export class PreviewEngine {
         this.assetRoot,
         this.helpersGroup,
         this.sceneBuilder.getHelpersGroup(),
+        this.sceneBuilder.getPickProxiesGroup(),
+        this.selectionManager.getOverlayGroup(),
         this.transformController.getHelperRoot(),
         this.cursor3D.root,
         this.renderPipeline.contactShadows.group,
@@ -1713,35 +1757,44 @@ export class PreviewEngine {
       this.renderer.info.autoReset = false;
       this.renderer.info.reset();
 
+      // Never render raycast-only light pick proxies (prevents GTAO & reflection contamination while keeping picking active!)
+      const pickProxies = this.sceneBuilder.getPickProxiesGroup();
+      const prevPickVis = pickProxies.visible;
+      pickProxies.visible = false;
+
       // Render using Solid/Wireframe clean per-mesh override OR Studio Ultra/Standard/Basic pipeline
-      if (this.shadingMode !== 'rendered') {
-        const overrideMat =
-          this.shadingMode === 'solid' ? this.solidClayMaterial : this.wireframeOverrideMaterial;
-        const savedMaterials: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
-        const applyOverride = (root: THREE.Object3D | null) => {
-          if (!root) return;
-          root.traverse((obj) => {
-            if (obj instanceof THREE.Mesh) {
-              savedMaterials.push({ mesh: obj, mat: obj.material });
-              obj.material = overrideMat;
+      try {
+        if (this.shadingMode !== 'rendered') {
+          const overrideMat =
+            this.shadingMode === 'solid' ? this.solidClayMaterial : this.wireframeOverrideMaterial;
+          const savedMaterials: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
+          const applyOverride = (root: THREE.Object3D | null) => {
+            if (!root) return;
+            root.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) {
+                savedMaterials.push({ mesh: obj, mat: obj.material });
+                obj.material = overrideMat;
+              }
+            });
+          };
+          const prevContactVis = this.renderPipeline.contactShadows.group.visible;
+          this.renderPipeline.contactShadows.group.visible = false;
+          applyOverride(this.assetRoot);
+          applyOverride(this.sceneBuilder.userPrimitivesGroup);
+          try {
+            this.renderer.render(this.scene, this.cameraRig.activeCamera);
+          } finally {
+            for (const item of savedMaterials) {
+              item.mesh.material = item.mat;
             }
-          });
-        };
-        const prevContactVis = this.renderPipeline.contactShadows.group.visible;
-        this.renderPipeline.contactShadows.group.visible = false;
-        applyOverride(this.assetRoot);
-        applyOverride(this.sceneBuilder.userPrimitivesGroup);
-        try {
-          this.renderer.render(this.scene, this.cameraRig.activeCamera);
-        } finally {
-          for (const item of savedMaterials) {
-            item.mesh.material = item.mat;
+            this.renderPipeline.contactShadows.group.visible = prevContactVis;
           }
-          this.renderPipeline.contactShadows.group.visible = prevContactVis;
+        } else {
+          const allowPost = this.lightingManager.getState().backgroundMode !== 'transparent';
+          this.renderPipeline.render(this.cameraRig.activeCamera, allowPost);
         }
-      } else {
-        const allowPost = this.lightingManager.getState().backgroundMode !== 'transparent';
-        this.renderPipeline.render(this.cameraRig.activeCamera, allowPost);
+      } finally {
+        pickProxies.visible = prevPickVis;
       }
 
       // Sync 3D Navigation Gizmo directly without React state churn

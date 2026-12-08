@@ -112,6 +112,7 @@ export const INITIAL_GI_VOLUME: GIProbeVolumeState = {
   visible: true,
   density: [3, 3, 3],
   margin: 0.35,
+  bounces: 2,
   bounceIntensity: 1.0,
   probeCount: 0,
   isBaked: false,

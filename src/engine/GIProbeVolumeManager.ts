@@ -65,6 +65,7 @@ export class GIProbeVolumeManager {
   private visible = true;
   private density: [number, number, number] = [3, 3, 3];
   private margin = 0.35;
+  private bounces = 2;
   private bounceIntensity = 1.0;
   private isBaked = false;
 
@@ -97,6 +98,7 @@ export class GIProbeVolumeManager {
       visible: this.visible,
       density: [...this.density] as [number, number, number],
       margin: this.margin,
+      bounces: this.bounces,
       bounceIntensity: this.bounceIntensity,
       probeCount: this.cells.length,
       isBaked: this.isBaked,
@@ -146,14 +148,32 @@ export class GIProbeVolumeManager {
   }
 
   public setDensity(density: [number, number, number]): GIProbeVolumeState {
-    this.density = [
-      Math.max(2, Math.min(5, Math.round(density[0]))),
-      Math.max(2, Math.min(5, Math.round(density[1]))),
-      Math.max(2, Math.min(5, Math.round(density[2]))),
-    ];
+    // Allow free custom per-axis density (1..12) with a performance safety cap of 512 total probes
+    let nx = Math.max(1, Math.min(12, Math.round(density[0])));
+    let ny = Math.max(1, Math.min(12, Math.round(density[1])));
+    let nz = Math.max(1, Math.min(12, Math.round(density[2])));
+    while (nx * ny * nz > 512) {
+      if (nx >= ny && nx >= nz && nx > 1) nx--;
+      else if (ny >= nx && ny >= nz && ny > 1) ny--;
+      else if (nz > 1) nz--;
+      else break;
+    }
+    this.density = [nx, ny, nz];
     if (this.active) {
       this.isBaked = false;
+      this.sceneLightProbe.visible = false;
+      this.sceneLightProbe.intensity = 0;
       this.rebuildLattice();
+    }
+    return this.getState();
+  }
+
+  public setBounces(bounces: number): GIProbeVolumeState {
+    this.bounces = Math.max(1, Math.min(4, Math.round(bounces)));
+    if (this.active) {
+      this.isBaked = false;
+      this.sceneLightProbe.visible = false;
+      this.sceneLightProbe.intensity = 0;
     }
     return this.getState();
   }
@@ -162,6 +182,8 @@ export class GIProbeVolumeManager {
     this.margin = Math.max(0.05, Math.min(3.0, margin));
     if (this.active) {
       this.isBaked = false;
+      this.sceneLightProbe.visible = false;
+      this.sceneLightProbe.intensity = 0;
       this.rebuildLattice();
     }
     return this.getState();
@@ -208,10 +230,14 @@ export class GIProbeVolumeManager {
   private rebuildLattice(): void {
     this.clearVisualMeshes();
 
-    // Expand X/Z symmetrically by margin, and keep floor cleanly near rawBounds.min.y
+    // Expand X/Z symmetrically by margin, and lift bottom probes slightly above floor so they never clip inside it
     const min = this.rawBounds.min.clone();
     const max = this.rawBounds.max.clone();
-    this.volumeBounds.min.set(min.x - this.margin, Math.max(min.y, min.y - this.margin * 0.15), min.z - this.margin);
+    this.volumeBounds.min.set(
+      min.x - this.margin,
+      min.y + Math.min(0.06, this.margin * 0.15),
+      min.z - this.margin,
+    );
     this.volumeBounds.max.set(max.x + this.margin, max.y + this.margin, max.z + this.margin);
 
     const size = new THREE.Vector3();
@@ -231,15 +257,22 @@ export class GIProbeVolumeManager {
     this.wireframeBox.position.copy(center);
     this.visualGroup.add(this.wireframeBox);
 
-    // 2. 3D Lattice of Irradiance Probes
+    // 2. 3D Lattice of Irradiance Probes with dynamic sphere radius proportional to lattice spacing
     const [nx, ny, nz] = this.density;
     const total = nx * ny * nz;
     this.cells = [];
 
+    const spacingX = nx > 1 ? size.x / (nx - 1) : size.x;
+    const spacingY = ny > 1 ? size.y / (ny - 1) : size.y;
+    const spacingZ = nz > 1 ? size.z / (nz - 1) : size.z;
+    const minSpacing = Math.min(spacingX, spacingY, spacingZ);
+    const probeScale = THREE.MathUtils.clamp((minSpacing * 0.14) / 0.055, 0.45, 2.8);
+
     const instanced = new THREE.InstancedMesh(this.probeSphereGeo, this.probeSphereMat, total);
     instanced.name = '__GIProbeSpheres';
     const dummy = new THREE.Object3D();
-    const unbakedColor = new THREE.Color('#7ca8e8');
+    dummy.scale.setScalar(probeScale);
+    const unbakedColor = new THREE.Color('#6ca2f0');
 
     let idx = 0;
     for (let ix = 0; ix < nx; ix++) {
@@ -461,7 +494,7 @@ export class GIProbeVolumeManager {
         cell[axisKey].copy(accum);
       }
 
-      // Average irradiance color for visual probe indicator sphere
+      // Average irradiance color for visual probe indicator sphere (no washed-out +0.16 gray floor!)
       const avg = new THREE.Color(0, 0, 0)
         .add(cell.posX)
         .add(cell.negX)
@@ -471,20 +504,75 @@ export class GIProbeVolumeManager {
         .add(cell.negZ)
         .multiplyScalar(1 / 6);
       cell.average.copy(avg);
+    }
 
-      if (this.probeInstanced) {
-        // Tone-map visual probe dot softly into [0.18..1.0] so bounce color is clearly visible
-        const visColor = new THREE.Color(
-          Math.min(1, 0.16 + avg.r / (1 + avg.r)),
-          Math.min(1, 0.16 + avg.g / (1 + avg.g)),
-          Math.min(1, 0.16 + avg.b / (1 + avg.b)),
-        );
-        this.probeInstanced.setColorAt(i, visColor);
+    // 3. Multi-Bounce Iterative Indirect Propagation across the 3D Probe Lattice (bounces = 2..4)!
+    const [nx, ny, nz] = this.density;
+    const cellIdx = (ix: number, iy: number, iz: number) => (ix * ny + iy) * nz + iz;
+    const bounceAlbedo = 0.46;
+
+    for (let pass = 1; pass < this.bounces; pass++) {
+      const nextCells = this.cells.map((c) => ({
+        posX: c.posX.clone(),
+        negX: c.negX.clone(),
+        posY: c.posY.clone(),
+        negY: c.negY.clone(),
+        posZ: c.posZ.clone(),
+        negZ: c.negZ.clone(),
+      }));
+
+      const passWeight = bounceAlbedo / Math.pow(1.45, pass - 1);
+      for (let ix = 0; ix < nx; ix++) {
+        for (let iy = 0; iy < ny; iy++) {
+          for (let iz = 0; iz < nz; iz++) {
+            const idx = cellIdx(ix, iy, iz);
+            const dst = nextCells[idx];
+            // Gather indirect bounce from 6-connected neighbor probes
+            if (ix + 1 < nx) dst.posX.add(this.cells[cellIdx(ix + 1, iy, iz)].negX.clone().multiplyScalar(passWeight));
+            if (ix - 1 >= 0) dst.negX.add(this.cells[cellIdx(ix - 1, iy, iz)].posX.clone().multiplyScalar(passWeight));
+            if (iy + 1 < ny) dst.posY.add(this.cells[cellIdx(ix, iy + 1, iz)].negY.clone().multiplyScalar(passWeight));
+            if (iy - 1 >= 0) dst.negY.add(this.cells[cellIdx(ix, iy - 1, iz)].posY.clone().multiplyScalar(passWeight));
+            if (iz + 1 < nz) dst.posZ.add(this.cells[cellIdx(ix, iy, iz + 1)].negZ.clone().multiplyScalar(passWeight));
+            if (iz - 1 >= 0) dst.negZ.add(this.cells[cellIdx(ix, iy, iz - 1)].posZ.clone().multiplyScalar(passWeight));
+          }
+        }
+      }
+
+      for (let i = 0; i < this.cells.length; i++) {
+        const c = this.cells[i];
+        const src = nextCells[i];
+        c.posX.copy(src.posX);
+        c.negX.copy(src.negX);
+        c.posY.copy(src.posY);
+        c.negY.copy(src.negY);
+        c.posZ.copy(src.posZ);
+        c.negZ.copy(src.negZ);
+        c.average
+          .setRGB(0, 0, 0)
+          .add(c.posX)
+          .add(c.negX)
+          .add(c.posY)
+          .add(c.negY)
+          .add(c.posZ)
+          .add(c.negZ)
+          .multiplyScalar(1 / 6);
       }
     }
 
-    if (this.probeInstanced?.instanceColor) {
-      this.probeInstanced.instanceColor.needsUpdate = true;
+    // Update probe sphere visual colors (Reinhard tone-map preserving vivid warm/cool bounce hues!)
+    if (this.probeInstanced) {
+      for (let i = 0; i < this.cells.length; i++) {
+        const avg = this.cells[i].average;
+        const visColor = new THREE.Color(
+          Math.min(1, Math.max(0.03, avg.r / (0.65 + avg.r))),
+          Math.min(1, Math.max(0.03, avg.g / (0.65 + avg.g))),
+          Math.min(1, Math.max(0.03, avg.b / (0.65 + avg.b))),
+        );
+        this.probeInstanced.setColorAt(i, visColor);
+      }
+      if (this.probeInstanced.instanceColor) {
+        this.probeInstanced.instanceColor.needsUpdate = true;
+      }
     }
 
     this.isBaked = true;
