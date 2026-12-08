@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { PreviewEngine } from '@/engine/PreviewEngine';
+import { attachAutomationBridge } from '@/engine/AutomationBridge';
 import { useLabStore } from '@/store/useLabStore';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { TopHeader } from '@/components/layout/TopHeader';
@@ -53,6 +54,7 @@ export function App() {
 
     const engine = new PreviewEngine(mount);
     engineRef.current = engine;
+    const detachBridge = attachAutomationBridge(engine);
     setEngineReady(true);
 
     const detachHotkeys = attachBlenderHotkeys({
@@ -143,6 +145,7 @@ export function App() {
       heartbeatSource?.close();
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       detachHotkeys();
+      detachBridge();
       engine.dispose();
       engineRef.current = null;
       setEngineReady(false);

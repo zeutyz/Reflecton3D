@@ -14,8 +14,10 @@ import { GIProbeVolumeManager } from './GIProbeVolumeManager';
 import { bakeSmartAmbientOcclusion } from './AmbientOcclusionBaker';
 import {
   describeOpticalMaterial,
+  isOpticalOrTransparentMaterial,
   meshIsAllOpticalOrTransparent,
 } from './MaterialClassifier';
+import { inspectUv0 } from './GeometryOps';
 import { TextureBaker } from './TextureBaker';
 import {
   SceneBuilderManager,
@@ -1431,6 +1433,171 @@ export class PreviewEngine {
     const pos = this.cursor3D.reset();
     useLabStore.getState().setViewport({ cursorPosition: pos });
     return pos;
+  }
+
+  public setCursor3D(
+    pos: [number, number, number],
+    normal?: [number, number, number],
+  ): [number, number, number] {
+    const nVec = normal ? new THREE.Vector3(normal[0], normal[1], normal[2]).normalize() : undefined;
+    const next = this.cursor3D.setPosition(pos[0], pos[1], pos[2], nVec);
+    useLabStore.getState().setViewport({ cursorPosition: next });
+    return next;
+  }
+
+  public setCameraPose(opts: {
+    position?: [number, number, number];
+    target?: [number, number, number];
+    instant?: boolean;
+  }): void {
+    this.cameraRig.setPose(opts.position, opts.target, opts.instant ?? true);
+  }
+
+  public getViewportDomElement(): HTMLElement {
+    return this.renderer.domElement;
+  }
+
+  public getCameraSnapshot() {
+    return this.cameraRig.getSnapshot();
+  }
+
+  public getDetailedSceneSummary(includeTree = true, includeUvDetails = true) {
+    const store = useLabStore.getState();
+    const bounds = new THREE.Box3();
+    if (this.assetRoot) {
+      this.assetRoot.updateMatrixWorld(true);
+      bounds.union(new THREE.Box3().setFromObject(this.assetRoot));
+    }
+    const min = bounds.isEmpty() ? [0, 0, 0] : [bounds.min.x, bounds.min.y, bounds.min.z];
+    const max = bounds.isEmpty() ? [0, 0, 0] : [bounds.max.x, bounds.max.y, bounds.max.z];
+    const sizeVec = new THREE.Vector3();
+    const centerVec = new THREE.Vector3();
+    if (!bounds.isEmpty()) {
+      bounds.getSize(sizeVec);
+      bounds.getCenter(centerVec);
+    }
+
+    const meshes: Array<Record<string, unknown>> = [];
+    const glassMap = new Map<
+      string,
+      {
+        materialUuid: string;
+        name: string;
+        transmission: number;
+        opacity: number;
+        ior: number;
+        transparent: boolean;
+        meshNames: string[];
+      }
+    >();
+
+    let totalTris = 0;
+    let totalVerts = 0;
+    const collect = (root: THREE.Object3D | null) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+        const geo = obj.geometry;
+        const verts = geo.getAttribute('position')?.count ?? 0;
+        const tris = geo.index ? Math.floor(geo.index.count / 3) : Math.floor(verts / 3);
+        totalVerts += verts;
+        totalTris += tris;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        let meshIsGlass = false;
+        for (const m of mats) {
+          if (!m) continue;
+          if (isOpticalOrTransparentMaterial(m)) {
+            meshIsGlass = true;
+            const phys = m as THREE.MeshPhysicalMaterial;
+            let entry = glassMap.get(m.uuid);
+            if (!entry) {
+              entry = {
+                materialUuid: m.uuid,
+                name: m.name || m.type,
+                transmission: phys.isMeshPhysicalMaterial ? phys.transmission : 0,
+                opacity: m.opacity,
+                ior: phys.isMeshPhysicalMaterial ? phys.ior : 1.5,
+                transparent: m.transparent,
+                meshNames: [],
+              };
+              glassMap.set(m.uuid, entry);
+            }
+            entry.meshNames.push(obj.name || obj.uuid);
+          }
+        }
+        const uv = includeUvDetails ? inspectUv0(geo) : null;
+        const meshInfo = this.meshGeometryManager.getMeshDataInfo(obj.uuid);
+        meshes.push({
+          uuid: obj.uuid,
+          name: obj.name || `Mesh_${obj.id}`,
+          visible: obj.visible,
+          vertices: verts,
+          triangles: tris,
+          hasUv: Boolean(geo.getAttribute('uv')),
+          hasUv1: Boolean(geo.getAttribute('uv1')),
+          uvBounds: uv
+            ? {
+                minU: Number(uv.minU.toFixed(3)),
+                maxU: Number(uv.maxU.toFixed(3)),
+                minV: Number(uv.minV.toFixed(3)),
+                maxV: Number(uv.maxV.toFixed(3)),
+                outOfUnitRange: uv.outOfUnitRange,
+                outOfRangeTriangleRatio: Number(uv.outOfRangeTriangleRatio.toFixed(3)),
+              }
+            : undefined,
+          materialNames: mats.filter(Boolean).map((m) => m.name || m.type),
+          isGlass: meshIsGlass,
+          hasBakedTexture: Boolean(meshInfo?.hasBakedTexture),
+        });
+      });
+    };
+    collect(this.assetRoot);
+    collect(this.sceneBuilder.userPrimitivesGroup);
+
+    const glassSummary = Array.from(glassMap.values());
+    return {
+      asset: {
+        name: this.currentMetadata?.assetName ?? null,
+        sourceType: this.currentMetadata?.sourceType ?? null,
+        bounds: {
+          min: min.map((n) => Number(n.toFixed(3))),
+          max: max.map((n) => Number(n.toFixed(3))),
+          size: [sizeVec.x, sizeVec.y, sizeVec.z].map((n) => Number(n.toFixed(3))),
+          center: [centerVec.x, centerVec.y, centerVec.z].map((n) => Number(n.toFixed(3))),
+        },
+      },
+      counts: {
+        meshes: meshes.length,
+        triangles: totalTris,
+        vertices: totalVerts,
+        materials: store.materials.length,
+        glassMaterials: glassSummary.length,
+        animations: store.animation.clips.length,
+        lights: store.sceneLights.length,
+        primitives: store.scenePrimitives.length,
+      },
+      meshes,
+      glassSummary,
+      sceneTree: includeTree ? store.sceneTree : undefined,
+      animations: store.animation.clips.map((c) => ({
+        index: c.index,
+        name: c.name,
+        duration: c.duration,
+        trackCount: c.trackCount,
+      })),
+      lights: store.sceneLights,
+      primitives: store.scenePrimitives,
+      lighting: store.lighting,
+      giVolume: store.giVolume,
+      sceneBake: store.sceneBake,
+      camera: this.cameraRig.getSnapshot(),
+      cursor3D: this.cursor3D.getSnapshot(),
+      runtime: store.diagnosticsRuntime,
+    };
+  }
+
+  public getMaterialDiff() {
+    return this.materialManager.getMaterialDiff();
   }
 
   public setShowCursor(visible: boolean): void {
