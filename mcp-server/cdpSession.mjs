@@ -308,7 +308,12 @@ export class CdpBrowserSession {
         }
         await sleep(200);
       }
-      await sleep(500);
+      // Wait for at least 3 rendered WebGL frames after meshes mount before measuring pixels
+      await this.evalJs(
+        `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))`,
+        tabClient,
+      );
+      await sleep(300);
 
       // Compute pixel luminance & non-blank check on parity canvas
       const parityMetrics = await this.evalJs(

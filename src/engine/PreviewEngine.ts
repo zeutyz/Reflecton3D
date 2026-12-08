@@ -781,6 +781,7 @@ export class PreviewEngine {
     const { state, envTexture } = await this.giVolume.bakeVolume({
       lighting: this.lightingManager.getState(),
       lights: this.sceneBuilder.getLightInfos(),
+      baseEnvTexture: this.lightingManager.getBaseEnvironmentTexture(),
       excludeObjects: [
         this.assetRoot,
         this.helpersGroup,

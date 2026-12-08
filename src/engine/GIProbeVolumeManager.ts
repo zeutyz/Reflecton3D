@@ -320,6 +320,7 @@ export class GIProbeVolumeManager {
   public async bakeVolume(params: {
     lighting: LightingState;
     lights: SceneLightInfo[];
+    baseEnvTexture?: THREE.Texture | null;
     excludeObjects?: (THREE.Object3D | null | undefined)[];
   }): Promise<{ state: GIProbeVolumeState; envTexture: THREE.Texture | null }> {
     if (!this.active || this.cells.length === 0) {
@@ -396,11 +397,20 @@ export class GIProbeVolumeManager {
       this.scene.add(proxyGroup);
 
       const prevTarget = this.renderer.getRenderTarget();
+      const prevBackground = this.scene.background;
+      const prevBgIntensity = this.scene.backgroundIntensity;
+      // Preserve World HDRI / Studio dome inside the captured cubemap even when viewport background is solid!
+      if (params.baseEnvTexture && hasWorldEnv) {
+        this.scene.background = params.baseEnvTexture;
+        this.scene.backgroundIntensity = Math.max(0.5, lighting.environmentIntensity);
+      }
       try {
         this.cubeCamera!.position.copy(center);
         this.cubeCamera!.update(this.renderer, this.scene);
       } finally {
         // Restore immediately after synchronous cubemap capture (zero flicker!)
+        this.scene.background = prevBackground;
+        this.scene.backgroundIntensity = prevBgIntensity;
         this.scene.remove(proxyGroup);
         disposables.forEach((d) => d.dispose());
         for (const item of savedVis) {

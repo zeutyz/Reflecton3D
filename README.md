@@ -46,9 +46,13 @@ O **Reflecton3D** resolve o fluxo completo de ponta a ponta:
   - 5 presets procedurais offline (`Studio Soft`, `Studio High Contrast`, `Outdoor`, `Neutral`, `Dark Studio`) + upload de `.hdr` / `.exr`.
   - **HDR / Environment Color Filter (GPU `HalfFloatType`)**: ajuste em tempo real de **`Saturation`** (`0%–200%`), **`Contrast`** (`0.5–1.8`) e **`Color Tint`** (`#rrggbb`) sobre qualquer `.hdr`/`.exr` importado ou preset sem estourar os realces lineares HDR (`>1.0`).
 - **Auto-Fit 3D GI Probe Volume Grid & Pre-Bake Simplificado (em Todos os Tiers)**:
-  - **Auto-Fit 3D GI Probe Volume**: analisa automaticamente o volume da cena ou do objeto selecionado e cria uma grade 3D visível de **Irradiance Probes** (`2×2×2`, `3×3×3`, `4×4×4`) com margem ajustável, botão `Calculate GI Probes` e rebatimento indireto real (`PMREM` + `LightProbe` + irradiância trilinear 6-eixos).
+  - **Auto-Fit 3D GI Probe Volume com Densidade & Bounces Livres**: analisa automaticamente o volume da cena ou do objeto selecionado e cria uma grade 3D visível de **Irradiance Probes** com densidade livre por eixo **`X / Y / Z` (`1..12`, até 512 probes)**, **`Bounce Passes` (`1..4`)** com propagação multi-bounce entre probes, margem ajustável e captura de cubemap preservando o World IBL.
   - **Real Silhouette Contact Shadows & `GTAOPass` Desbloqueados em Todos os Tiers**: disponíveis tanto em `Studio Ultra` quanto em `Standard Web` — sem travar opções essenciais de sombra e oclusão.
-  - **Easy Pre-Bake to Textures em 1 Clique**: aba dedicada **`GI & Bake`** com fluxo guiado em 3 passos (`AO Only`, `PBR + GI & AO` ou `Full Baked Mobile`) usando suas luzes customizadas + rebatimento dos GI Probes direto nas texturas UV do modelo.
+  - **Easy Pre-Bake Assíncrono com Progresso, Log, Preservação de Vidro & Toggle Instantâneo**:
+    - Barra de progresso em tempo real + botão **Cancel** + tratamento de erros por malha + **Bake Console Log** detalhado.
+    - **`Preserve Glass & Transparent Materials` (ON por padrão)**: detecta automaticamente vidros (`KHR_materials_transmission`, `ior`, `opacity < 1`, `transparent`) e mantém os vidros reais transparentes no Scene Bake, Smart AO e nos tiers `Mid` / `Low` do Export `.ZIP`.
+    - **Auto-empacotamento `UV1` (Atlas 6 direções)** para modelos com UVs repetidas/tiling fora de `[0,1]` (preservando texturas PBR no `UV0`).
+    - Checkbox **`[x] Use Baked Materials`** não-destrutivo (alterna em `0ms` entre Live PBR e Baked) + abas organizadas **`Live` / `Baked` / `All`** no Inspector de Materiais (zero vazamento de materiais descartados).
 - **Interface Lateral Limpa com Progressive Disclosure (7 Abas)**:
   - Painel lateral reorganizado em abas dedicadas e objetivas: **`Lights`**, **`World`**, **`GI & Bake`**, **`Material`**, **`Object`**, **`Animation`** e **`Camera & Info`** (unificando diagnóstico de saúde/performance e metadados glTF sem poluição visual).
 
@@ -62,8 +66,18 @@ O **Reflecton3D** resolve o fluxo completo de ponta a ponta:
 
 ### 5. Export Studio Centralizado (Pacote Multi-Qualidade `.ZIP`)
 - Botão principal **`Export Studio`** no topo da aplicação:
-  - **Export Complete Web Bundle (`.ZIP`)**: gera em 1 clique `high/` (PBR completo), `mid/` (texturas `≤1024px` + **Smart Baked Ambient Occlusion**), `low/` (texturas `≤512px` + **Full Pre-Baked Lighting & Bounce**), `contact-shadow.png`, `scene-config.json` v3.0 (re-importável!), `setup-threejs.js` (com detecção automática de tier por dispositivo) e um `README.md` de integração.
+  - **Export Complete Web Bundle (`.ZIP`)**: gera em 1 clique `high/` (PBR completo), `mid/` (texturas `≤1024px` + **Smart Baked Ambient Occlusion**), `low/` (texturas `≤512px` + **Full Pre-Baked Lighting & Bounce** com vidros preservados), `contact-shadow.png`, `scene-config.json` v3.0 (re-importável!), `setup-threejs.js` (com detecção automática de tier por dispositivo) e um `README.md` de integração.
   - Exportações individuais rápidas: `Single .GLB`, `Contact Shadow PNG`, `Save Config JSON` e `Load Config JSON`.
+
+### 6. Mini-Site Independente de Teste de Paridade (`apps/website-parity-tester/`)
+- Aplicação React + TypeScript + Three.js **100% independente** (zero código interno da engine do Reflecton3D) para testar o fluxo real **Blender → Reflecton3D → Website**:
+  - Faça upload ou arraste um pacote `.ZIP` completo do **Export Studio** (ou `.glb` + `scene-config.json` + `contact-shadow.png` + `.hdr`/`.exr`).
+  - Alterne entre os tiers **`HIGH` / `MID` / `LOW`**, reproduza animações e inspecione a telemetria de paridade (triângulos, draw calls, vidros preservados, luzes reconstruídas, tone mapping e FPS).
+  - Inicie localmente com `npm run parity-site`.
+
+### 7. Servidor MCP para Testes e Automação por IAs (`mcp-server/`)
+- Servidor **MCP stdio JSON-RPC 2.0** zero-dependências (Node 24) com **16 ferramentas** integradas à bridge `window.__reflecton3d` (veja [mcp-server/README.md](mcp-server/README.md)):
+  - Permite que agentes de IA (Antigravity, Cursor, Claude Desktop, Gemini CLI) abram o Reflecton3D em headless WebGL, carreguem `.glb`/`.gltf` locais (somente-leitura), inspecionem malhas/UVs/vidros, criem objetos/luzes/GI Probes, executem bake com logs, exportem `.ZIP`, capturem screenshots e validem automaticamente a paridade no **Mini-Site** (`verify_in_parity_viewer`).
 
 ---
 
@@ -90,20 +104,29 @@ O **Reflecton3D** resolve o fluxo completo de ponta a ponta:
 ## Stack Técnica & Desenvolvimento Local
 
 - **Engine 3D**: Pure Imperative **Three.js v0.176** + TypeScript (zero wrappers pesados; `GLTFLoader`, `GLTFExporter`, `DRACOLoader`, `KTX2Loader`, `MeshoptDecoder`, `RectAreaLightUniformsLib`, `TransformControls`, `GTAOPass`, `LightProbeGenerator`, `PMREMGenerator`)
-- **Interface**: **React 19** + **Vite 6** + **Tailwind CSS v4** + **Radix UI** + **Zustand** + **Vitest** (38 testes unitários)
+- **Interface**: **React 19** + **Vite 6** + **Tailwind CSS v4** + **Radix UI** + **Zustand** + **Vitest** (45 testes unitários)
 
 ```bash
 # Instalar dependências (sincroniza decoders locais Draco & Basis/KTX2 em public/decoders/)
 npm install
 
-# Rodar servidor de desenvolvimento local
+# Rodar servidor de desenvolvimento local do Reflecton3D
 npm run dev
+
+# Rodar o Mini-Site de Teste de Paridade (React + TypeScript + Three.js independente)
+npm run parity-site
 
 # Executar suíte de testes unitários (Vitest)
 npm test
 
-# Typecheck + build de produção
-npm run build
+# Typecheck + build de produção (Reflecton3D + Mini-Site de Paridade)
+npm run build && npm run build:parity-site
+
+# Testar o servidor MCP ponta a ponta (16 ferramentas + Studio -> ZIP -> Mini-Site)
+npm run verify:mcp
+
+# Iniciar o servidor MCP (stdio JSON-RPC 2.0)
+npm run mcp
 
 # Abrir como aplicativo desktop standalone (aceita caminho de .glb/.gltf opcional)
 npm run app
@@ -116,7 +139,7 @@ npm run install-desktop
 
 ## Vibe Coding & Desenvolvimento Assistido por IA
 
-Este projeto (**Reflecton3D**) foi inteiramente **vibecodado** de forma iterativa e colaborativa (da fundação v1 até o estúdio completo v7) utilizando **Google Antigravity** com modelos da família **Gemini**, combinando:
+Este projeto (**Reflecton3D**) foi inteiramente **vibecodado** de forma iterativa e colaborativa (da fundação v1 até o estúdio completo v8 com Mini-Site de Paridade e Servidor MCP) utilizando **Google Antigravity** com modelos da família **Gemini**, combinando:
 - Sessões de alinhamento arquitetural e UX guiadas por uso real de produção (armários metálicos, vidros físicos e animações exportadas do Blender);
 - Evolução incremental com **commits semânticos atômicos** na branch `main`;
 - Validação contínua com testes unitários (`Vitest`), build estrito (`tsc --noEmit && vite build`) e auditorias visuais automatizadas em **WebGL/Chromium headless**.

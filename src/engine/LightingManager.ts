@@ -289,11 +289,12 @@ function buildProceduralEnvScene(preset: LightingPresetId, grade: EnvColorGrade)
   envScene.add(new THREE.Mesh(sphereGeo, domeMat));
 
   if (preset === 'studio-soft') {
-    addLightPanel(envScene, '#ffffff', 3.4, [16, 12], [0, 14, 0], grade);
-    addLightPanel(envScene, '#fff5e6', 2.8, [12, 9], [12, 6, 8], grade);
-    addLightPanel(envScene, '#d8e8ff', 2.0, [12, 9], [-12, 5, 6], grade);
+    addLightPanel(envScene, '#ffffff', 3.6, [16, 12], [0, 14, 0], grade);
+    addLightPanel(envScene, '#fff5e6', 3.0, [12, 9], [12, 6, 8], grade);
+    addLightPanel(envScene, '#d8e8ff', 2.4, [12, 9], [-12, 5, 6], grade);
+    addLightPanel(envScene, '#e8eef8', 2.4, [14, 8], [0, 5, 13], grade);
     addLightPanel(envScene, '#ffffff', 2.4, [14, 6], [0, 7, -13], grade);
-    addLightPanel(envScene, '#686d78', 0.85, [22, 22], [0, -10, 0], grade);
+    addLightPanel(envScene, '#686d78', 0.95, [22, 22], [0, -10, 0], grade);
   } else if (preset === 'studio-high-contrast') {
     addLightPanel(envScene, '#ffffff', 9.0, [2.8, 16], [11, 7, 5], grade);
     addLightPanel(envScene, '#e3efff', 7.5, [2.2, 14], [-10, 8, -7], grade);

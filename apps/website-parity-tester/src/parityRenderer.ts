@@ -158,10 +158,13 @@ function buildProceduralStudioEnv(
     addPanel('#6098db', 3.4, [-8, 5, -3], [4, 7]);
     addPanel('#ffaa55', 5.2, [4, 5, -8], [3, 6]);
   } else {
-    addPanel('#ffffff', 4.0, [7, 8, 6], [8, 6]);
-    addPanel('#dde8ff', 2.4, [-8, 5, 4], [9, 6]);
-    addPanel('#ffffff', 3.2, [0, 10, -2], [10, 5]);
-    addPanel('#3d4048', 0.8, [0, -7, 0], [18, 18]);
+    // Broad photographic studio light-tent wrap for realistic metallic sheen & shelf separation
+    addPanel('#ffffff', 4.6, [7, 8, 6], [10, 7]);
+    addPanel('#e4eeff', 3.2, [-8, 5, 5], [11, 7]);
+    addPanel('#ffffff', 3.8, [0, 10, 0], [14, 10]);
+    addPanel('#dce3ee', 2.4, [0, 4, 11], [14, 7]);
+    addPanel('#c8d2e0', 1.8, [0, 4, -11], [14, 7]);
+    addPanel('#525864', 1.1, [0, -7, 0], [20, 20]);
   }
 
   const rt = pmrem.fromScene(envScene, 0.035);
