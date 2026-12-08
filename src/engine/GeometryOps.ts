@@ -217,15 +217,89 @@ export function applyAutoSmooth(
   return geo;
 }
 
-/**
- * Generates clean tri-planar / box-projected UV coordinates for meshes lacking a UV attribute
- * so GPU UV-space pre-baking works even on untextured procedural or CAD/STL-derived assets.
- */
-export function ensureUvAttribute(geometry: THREE.BufferGeometry): boolean {
-  if (geometry.getAttribute('uv')) return false;
+export interface Uv0Inspection {
+  hasUv: boolean;
+  outOfUnitRange: boolean;
+  outOfRangeTriangleRatio: number;
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+}
 
+/**
+ * Inspects UV0 bounds to detect tiling UVs outside [0, 1] (common in Blender architectural/metallic exports).
+ */
+export function inspectUv0(geometry: THREE.BufferGeometry): Uv0Inspection {
+  const uv = geometry.getAttribute('uv');
+  if (!uv || uv.count === 0) {
+    return {
+      hasUv: false,
+      outOfUnitRange: true,
+      outOfRangeTriangleRatio: 1,
+      minU: 0,
+      maxU: 0,
+      minV: 0,
+      maxV: 0,
+    };
+  }
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i);
+    const v = uv.getY(i);
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+
+  const eps = 0.02;
+  const idx = geometry.index;
+  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(uv.count / 3);
+  let outTris = 0;
+  for (let t = 0; t < triCount; t++) {
+    const a = idx ? idx.getX(t * 3) : t * 3;
+    const b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+    const c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+    const verts = [a, b, c];
+    let outside = false;
+    for (const vi of verts) {
+      const u = uv.getX(vi);
+      const v = uv.getY(vi);
+      if (u < -eps || u > 1 + eps || v < -eps || v > 1 + eps) {
+        outside = true;
+        break;
+      }
+    }
+    if (outside) outTris += 1;
+  }
+
+  const ratio = triCount > 0 ? outTris / triCount : 0;
+  return {
+    hasUv: true,
+    outOfUnitRange: ratio > 0.02 || minU < -eps || maxU > 1 + eps || minV < -eps || maxV > 1 + eps,
+    outOfRangeTriangleRatio: ratio,
+    minU,
+    maxU,
+    minV,
+    maxV,
+  };
+}
+
+/**
+ * Generates a clean 6-direction (3×2) signed box-projected atlas inside [0, 1] separating
+ * +X, -X, +Y, -Y, +Z, -Z faces into non-colliding padded tiles.
+ */
+export function generateNonOverlappingAtlasUv(
+  geometry: THREE.BufferGeometry,
+  targetAttrName: 'uv' | 'uv1' = 'uv1',
+): boolean {
   const pos = geometry.getAttribute('position');
-  if (!pos) return false;
+  if (!pos || pos.count === 0) return false;
 
   if (!geometry.getAttribute('normal')) {
     geometry.computeVertexNormals();
@@ -241,37 +315,58 @@ export function ensureUvAttribute(geometry: THREE.BufferGeometry): boolean {
   const invZ = 1 / Math.max(size.z, 1e-4);
 
   const uvs = new Float32Array(pos.count * 2);
+  const tileW = 1 / 3;
+  const tileH = 1 / 2;
+  const pad = 0.025;
+  const innerW = tileW - pad * 2;
+  const innerH = tileH - pad * 2;
 
   for (let i = 0; i < pos.count; i++) {
-    const px = (pos.getX(i) - box.min.x) * invX;
-    const py = (pos.getY(i) - box.min.y) * invY;
-    const pz = (pos.getZ(i) - box.min.z) * invZ;
+    const px = THREE.MathUtils.clamp((pos.getX(i) - box.min.x) * invX, 0, 1);
+    const py = THREE.MathUtils.clamp((pos.getY(i) - box.min.y) * invY, 0, 1);
+    const pz = THREE.MathUtils.clamp((pos.getZ(i) - box.min.z) * invZ, 0, 1);
 
-    const nx = Math.abs(norm ? norm.getX(i) : 0);
-    const ny = Math.abs(norm ? norm.getY(i) : 1);
-    const nz = Math.abs(norm ? norm.getZ(i) : 0);
+    const sx = norm ? norm.getX(i) : 0;
+    const sy = norm ? norm.getY(i) : 1;
+    const sz = norm ? norm.getZ(i) : 0;
+    const ax = Math.abs(sx);
+    const ay = Math.abs(sy);
+    const az = Math.abs(sz);
 
-    // Tile 3 projection regions into a non-overlapping 2x2 UV atlas to minimize overlap
-    let u = 0;
-    let v = 0;
-    if (ny >= nx && ny >= nz) {
-      // Top / Bottom -> quadrant (0, 0)
-      u = px * 0.46 + 0.02;
-      v = pz * 0.46 + 0.02;
-    } else if (nx >= ny && nx >= nz) {
-      // Left / Right -> quadrant (0.5, 0)
-      u = pz * 0.46 + 0.52;
-      v = py * 0.46 + 0.02;
+    let col = 0;
+    let row = 0;
+    let lu = 0;
+    let lv = 0;
+    if (ay >= ax && ay >= az) {
+      col = 0;
+      row = sy >= 0 ? 0 : 1;
+      lu = px;
+      lv = pz;
+    } else if (ax >= ay && ax >= az) {
+      col = 1;
+      row = sx >= 0 ? 0 : 1;
+      lu = pz;
+      lv = py;
     } else {
-      // Front / Back -> quadrant (0, 0.5)
-      u = px * 0.46 + 0.02;
-      v = py * 0.46 + 0.52;
+      col = 2;
+      row = sz >= 0 ? 0 : 1;
+      lu = px;
+      lv = py;
     }
 
-    uvs[i * 2] = u;
-    uvs[i * 2 + 1] = v;
+    uvs[i * 2] = col * tileW + pad + lu * innerW;
+    uvs[i * 2 + 1] = row * tileH + pad + lv * innerH;
   }
 
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute(targetAttrName, new THREE.BufferAttribute(uvs, 2));
   return true;
+}
+
+/**
+ * Generates clean 6-direction box-projected UV coordinates for meshes lacking a UV attribute
+ * so GPU UV-space pre-baking works even on untextured procedural or CAD/STL-derived assets.
+ */
+export function ensureUvAttribute(geometry: THREE.BufferGeometry): boolean {
+  if (geometry.getAttribute('uv')) return false;
+  return generateNonOverlappingAtlasUv(geometry, 'uv');
 }

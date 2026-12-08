@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import {
+  isOpticalOrTransparentMaterial,
+  meshIsAllOpticalOrTransparent,
+} from './MaterialClassifier';
 
 export interface SmartAoOptions {
   /** Overall darkening strength (0..1), default 0.55 */
@@ -7,6 +11,8 @@ export interface SmartAoOptions {
   groundContactStrength?: number;
   /** Cavity / interior recess darkening factor (0..1), default 0.45 */
   cavityStrength?: number;
+  /** Skip glass / transmissive / transparent meshes so they never darken or cast opaque occlusion */
+  preserveGlass?: boolean;
 }
 
 /**
@@ -48,15 +54,16 @@ export function cloneHierarchyForExport(source: THREE.Object3D): THREE.Group {
 export function bakeSmartAmbientOcclusion(
   root: THREE.Object3D,
   options: SmartAoOptions = {},
-): { processedMeshes: number; processedVertices: number } {
+): { processedMeshes: number; processedVertices: number; skippedGlassMeshes: number } {
   const strength = options.strength ?? 0.58;
   const groundContactStrength = options.groundContactStrength ?? 0.48;
   const cavityStrength = options.cavityStrength ?? 0.42;
+  const preserveGlass = options.preserveGlass ?? true;
 
   root.updateMatrixWorld(true);
   const fullBox = new THREE.Box3().setFromObject(root);
   if (fullBox.isEmpty()) {
-    return { processedMeshes: 0, processedVertices: 0 };
+    return { processedMeshes: 0, processedVertices: 0, skippedGlassMeshes: 0 };
   }
 
   const fullSize = new THREE.Vector3();
@@ -67,10 +74,16 @@ export function bakeSmartAmbientOcclusion(
   const minY = fullBox.min.y;
   const heightSpan = Math.max(fullSize.y, 0.25);
 
-  // Gather mesh world bounding boxes for fast sibling proximity cavity checks
+  // Gather OPAQUE mesh world bounding boxes for sibling proximity cavity checks
+  // Glass / transparent doors are EXCLUDED so they neither darken via glTF COLOR_0 nor cast brick shadows!
   const meshes: { mesh: THREE.Mesh; box: THREE.Box3 }[] = [];
+  let skippedGlassMeshes = 0;
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh && obj.visible && obj.geometry) {
+      if (preserveGlass && meshIsAllOpticalOrTransparent(obj)) {
+        skippedGlassMeshes += 1;
+        return;
+      }
       const box = new THREE.Box3().setFromObject(obj);
       if (!box.isEmpty()) {
         meshes.push({ mesh: obj, box });
@@ -152,16 +165,14 @@ export function bakeSmartAmbientOcclusion(
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     processedVertices += posAttr.count;
 
-    // Enable vertexColors on cloned standard/physical/basic materials (preserving glass transmission!)
+    // Enable vertexColors on cloned standard/physical/basic opaque materials (NEVER darken glass/transparent slots!)
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const mat of mats) {
       if (
         mat instanceof THREE.MeshStandardMaterial ||
         mat instanceof THREE.MeshBasicMaterial
       ) {
-        const isClearGlass =
-          mat instanceof THREE.MeshPhysicalMaterial && mat.transmission > 0.45;
-        if (!isClearGlass) {
+        if (!preserveGlass || !isOpticalOrTransparentMaterial(mat)) {
           mat.vertexColors = true;
           mat.needsUpdate = true;
         }
@@ -169,7 +180,7 @@ export function bakeSmartAmbientOcclusion(
     }
   }
 
-  return { processedMeshes: meshes.length, processedVertices };
+  return { processedMeshes: meshes.length, processedVertices, skippedGlassMeshes };
 }
 
 const TEXTURE_SLOTS = [
@@ -179,10 +190,39 @@ const TEXTURE_SLOTS = [
   'metalnessMap',
   'aoMap',
   'emissiveMap',
+  'alphaMap',
+  'bumpMap',
   'clearcoatMap',
   'clearcoatRoughnessMap',
   'clearcoatNormalMap',
+  'transmissionMap',
+  'thicknessMap',
+  'specularColorMap',
+  'sheenColorMap',
+  'iridescenceMap',
+  'anisotropyMap',
 ] as const;
+
+/**
+ * Safely disposes an export clone's cloned geometries, cloned materials, and ONLY
+ * the textures explicitly created for the export — NEVER disposing shared live viewport textures!
+ */
+export function disposeExportClone(
+  clone: THREE.Object3D,
+  ownedTextures: THREE.Texture[] = [],
+): void {
+  const ownedSet = new Set(ownedTextures);
+  clone.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry?.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        mat?.dispose();
+      }
+    }
+  });
+  ownedSet.forEach((tex) => tex.dispose());
+}
 
 /**
  * Downscales any image/canvas textures on a cloned hierarchy that exceed `maxResolution`

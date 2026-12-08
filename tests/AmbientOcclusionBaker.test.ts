@@ -22,7 +22,8 @@ describe('AmbientOcclusionBaker (Smart Bake & Texture Downscaler)', () => {
     const cloned = cloneHierarchyForExport(sourceRoot);
     const result = bakeSmartAmbientOcclusion(cloned);
 
-    expect(result.processedMeshes).toBe(2);
+    expect(result.processedMeshes).toBe(1);
+    expect(result.skippedGlassMeshes).toBe(1);
     expect(result.processedVertices).toBeGreaterThan(0);
 
     // Source mesh must remain 100% untouched (non-destructive)

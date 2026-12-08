@@ -12,6 +12,10 @@ import { RenderPipeline } from './RenderPipeline';
 import { SceneBounceProbe } from './SceneBounceProbe';
 import { GIProbeVolumeManager } from './GIProbeVolumeManager';
 import { bakeSmartAmbientOcclusion } from './AmbientOcclusionBaker';
+import {
+  describeOpticalMaterial,
+  meshIsAllOpticalOrTransparent,
+} from './MaterialClassifier';
 import { TextureBaker } from './TextureBaker';
 import {
   SceneBuilderManager,
@@ -24,8 +28,15 @@ import { ModalTransformController } from './ModalTransformController';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
 import { ExportManager, slugifyAssetName, triggerDownload } from './ExportManager';
 import { BundleExporter, type BundleExportResult } from './BundleExporter';
-import { useLabStore, INITIAL_LIGHTING, INITIAL_RENDER_QUALITY } from '@/store/useLabStore';
+import {
+  useLabStore,
+  INITIAL_GI_VOLUME,
+  INITIAL_LIGHTING,
+  INITIAL_RENDER_QUALITY,
+  INITIAL_SCENE_BAKE,
+} from '@/store/useLabStore';
 import type {
+  BakeLogEntry,
   BakeResolution,
   BakeTargetMode,
   BundleExportOptions,
@@ -99,7 +110,9 @@ export class PreviewEngine {
   private currentMetadata: GltfMetadata | null = null;
   private shadingMode: ShadingMode = 'rendered';
   private sceneBakeSavedColors = new Map<string, THREE.BufferAttribute | null>();
+  private sceneBakeAppliedAoColors = new Map<string, THREE.BufferAttribute>();
   private sceneBakeSavedVertexColorFlags = new Map<THREE.Material, boolean>();
+  private bakeAbortController: AbortController | null = null;
 
   private rafId: number | null = null;
   private lastFrameTime = performance.now();
@@ -375,9 +388,23 @@ export class PreviewEngine {
     animations: THREE.AnimationClip[],
     metadata: GltfMetadata,
   ): void {
+    if (this.modalTransform.isActive()) {
+      this.modalTransform.cancel();
+    }
     if (this.editModeManager.isActive()) {
       this.editModeManager.exit();
     }
+    if (this.bakeAbortController) {
+      this.bakeAbortController.abort();
+      this.bakeAbortController = null;
+    }
+
+    // Reset prior bake & GI probe state so previous asset refs never leak into new model
+    this.sceneBakeSavedColors.clear();
+    this.sceneBakeAppliedAoColors.clear();
+    this.sceneBakeSavedVertexColorFlags.clear();
+    this.giVolume.clear();
+    this.lightingManager.setExternalEnvironmentOverride(null);
 
     if (this.assetRoot) {
       this.scene.remove(this.assetRoot);
@@ -408,14 +435,22 @@ export class PreviewEngine {
     );
     const diagnosticsStatic = collectStaticDiagnostics(root, animations, metadata);
 
-    // Frame the full asset cleanly & scale studio contact shadow
+    // Frame the full asset cleanly, center Sun shadow frustum & scale studio contact shadow
     root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(root);
+    const boxCenter = new THREE.Vector3(0, 0.7, 0);
+    if (!box.isEmpty()) {
+      box.getCenter(boxCenter);
+    }
+    this.sceneBuilder.setShadowAnchorCenter(boxCenter);
     this.cameraRig.frameBox(box, true);
     this.renderPipeline.setHasAsset(true);
     this.renderPipeline.fitShadowToAsset(box, root);
 
-    useLabStore.getState().setSceneSnapshot({
+    const store = useLabStore.getState();
+    store.setGIVolume(INITIAL_GI_VOLUME);
+    store.setSceneBake(INITIAL_SCENE_BAKE);
+    store.setSceneSnapshot({
       sceneTree,
       materials: allMaterials.length > 0 ? allMaterials : materials,
       diagnosticsStatic,
@@ -423,7 +458,7 @@ export class PreviewEngine {
       selectedObjectUuid: null,
       selectedMaterialUuid: (allMaterials[0] ?? materials[0])?.uuid ?? null,
     });
-    useLabStore.getState().setSelectedTransform(null);
+    store.setSelectedTransform(null);
   }
 
   private buildCombinedMaterialRoot(): THREE.Object3D {
@@ -771,119 +806,426 @@ export class PreviewEngine {
     useLabStore.getState().setGIVolume(next);
   }
 
+  public cancelSceneBake(): void {
+    if (this.bakeAbortController) {
+      this.bakeAbortController.abort();
+    }
+  }
+
   /**
-   * 1-Click Whole-Scene Pre-Bake (works in EVERY render tier — Studio Ultra, Standard, & Basic!).
-   * Supports:
-   * - 'ao-only': Smart ground/crevice Ambient Occlusion baked into glTF COLOR_0 (0 extra texture VRAM)
-   * - 'hybrid-pbr': Direct lights + GI Probe indirect bounce + AO baked onto textures while keeping PBR metals
-   * - 'full-unlit': Complete self-lit texture bake for ultra-fast mobile/basic web renderers
+   * Async 1-Click Whole-Scene Pre-Bake (works in EVERY render tier — Studio Ultra, Standard, & Basic!).
+   * Features:
+   * - Real-time chunked progress bar (yields per mesh so UI never freezes!)
+   * - Automatic Glass / Transmissive / Transparent preservation (ON by default!)
+   * - Automatic UV1 atlas repacking for tiling out-of-[0,1] UVs
+   * - Per-mesh try/catch error handling & live timestamped Bake Console Log
+   * - Non-destructive cache allowing instant [x] Use Baked Materials toggling!
    */
-  public bakeSceneLighting(
+  public async bakeSceneLighting(
     mode: SceneBakeMode,
     resolution: BakeResolution = 1024,
-  ): { ok: boolean; message: string } {
-    const targetRoot = this.assetRoot ?? this.sceneBuilder.userPrimitivesGroup;
+    options?: { preserveGlass?: boolean },
+  ): Promise<{
+    ok: boolean;
+    message: string;
+    bakedCount: number;
+    skippedGlassCount: number;
+    repackedUvCount: number;
+    failedCount: number;
+    durationMs: number;
+    logs: BakeLogEntry[];
+  }> {
+    const store = useLabStore.getState();
+    const preserveGlass = options?.preserveGlass ?? store.sceneBake.preserveGlass ?? true;
+    const startTime = performance.now();
+
+    const makeLog = (
+      level: BakeLogEntry['level'],
+      message: string,
+      meshName?: string,
+    ): BakeLogEntry => {
+      const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+      return {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        time: `${elapsed}s`,
+        level,
+        meshName,
+        message,
+      };
+    };
+
+    const logs: BakeLogEntry[] = [];
+    const pushLog = (
+      level: BakeLogEntry['level'],
+      message: string,
+      meshName?: string,
+    ) => {
+      logs.push(makeLog(level, message, meshName));
+      if (logs.length > 120) logs.shift();
+    };
+
     const meshes: THREE.Mesh[] = [];
-    targetRoot.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.visible) {
-        meshes.push(obj);
-      }
-    });
+    const collectFrom = (root: THREE.Object3D | null) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.visible && obj.geometry) {
+          meshes.push(obj);
+        }
+      });
+    };
+    collectFrom(this.assetRoot);
+    if (meshes.length === 0) {
+      collectFrom(this.sceneBuilder.userPrimitivesGroup);
+    }
 
     if (meshes.length === 0) {
-      return { ok: false, message: 'Load a .GLB asset or add a mesh object first to bake.' };
-    }
-
-    if (this.editModeManager.isActive()) {
-      useLabStore.getState().setEditMode(this.editModeManager.exit());
-    }
-
-    // Restore any prior bake first so re-baking is always clean and non-destructive
-    if (useLabStore.getState().sceneBake.isBaked) {
-      this.restoreSceneFromBake();
-    }
-
-    if (mode === 'ao-only') {
-      this.sceneBakeSavedColors.clear();
-      this.sceneBakeSavedVertexColorFlags.clear();
-      for (const m of meshes) {
-        const existingColor = m.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
-        this.sceneBakeSavedColors.set(m.uuid, existingColor ? existingColor.clone() : null);
-        const mats = Array.isArray(m.material) ? m.material : [m.material];
-        mats.forEach((mat) => {
-          if (!this.sceneBakeSavedVertexColorFlags.has(mat)) {
-            this.sceneBakeSavedVertexColorFlags.set(
-              mat,
-              Boolean((mat as THREE.MeshStandardMaterial).vertexColors),
-            );
-          }
-        });
-      }
-
-      const res = bakeSmartAmbientOcclusion(targetRoot, {
-        strength: 0.62,
-        groundContactStrength: 0.52,
-        cavityStrength: 0.48,
-      });
-
-      useLabStore.getState().setSceneBake({
-        isBaked: true,
-        mode,
-        resolution,
-        bakedMeshCount: res.processedMeshes,
+      const msg = 'Load a .GLB asset or add a mesh object first to bake.';
+      pushLog('warn', msg);
+      store.setSceneBake({
+        isBaking: false,
+        progressPercent: 0,
+        currentStep: '',
+        lastError: msg,
+        logs: [...logs],
       });
       return {
-        ok: true,
-        message: `Baked Smart Ambient Occlusion across ${res.processedMeshes} mesh(es) (glTF ready)`,
+        ok: false,
+        message: msg,
+        bakedCount: 0,
+        skippedGlassCount: 0,
+        repackedUvCount: 0,
+        failedCount: 0,
+        durationMs: 0,
+        logs,
       };
     }
 
-    const targetMode: BakeTargetMode = mode === 'full-unlit' ? 'unlit-basic' : 'lit-hybrid';
-    const lighting = this.lightingManager.getState();
-    const sceneLights = this.sceneBuilder.getLightInfos();
-    const giBounce = this.giVolume.getDirectionalBounceSummary();
+    if (this.editModeManager.isActive()) {
+      store.setEditMode(this.editModeManager.exit());
+    }
 
-    let bakedCount = 0;
-    for (const mesh of meshes) {
-      try {
-        const res = this.textureBaker.bakeMesh({
-          renderer: this.renderer,
-          mesh,
-          camera: this.cameraRig.activeCamera,
-          lighting,
-          resolution,
-          targetMode,
-          sceneLights,
-          giBounce,
+    // Discard any prior bake cleanly so we always bake from pristine live PBR materials!
+    if (store.sceneBake.isBaked) {
+      this.restoreSceneFromBake();
+    }
+
+    const abortController = new AbortController();
+    this.bakeAbortController = abortController;
+    const yieldFrame = () =>
+      new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => resolve());
+        } else {
+          setTimeout(resolve, 0);
+        }
+      });
+
+    pushLog(
+      'info',
+      `Starting ${mode} bake (${mode === 'ao-only' ? 'Vertex AO' : `${resolution}px`}, preserveGlass=${preserveGlass ? 'ON' : 'OFF'}) across ${meshes.length} mesh(es)…`,
+    );
+    store.setSceneBake({
+      isBaking: true,
+      progressPercent: 4,
+      currentStep: `Preparing ${meshes.length} mesh(es)…`,
+      mode,
+      resolution,
+      preserveGlass,
+      lastError: null,
+      logs: [...logs],
+    });
+    await yieldFrame();
+
+    try {
+      if (mode === 'ao-only') {
+        this.sceneBakeSavedColors.clear();
+        this.sceneBakeAppliedAoColors.clear();
+        this.sceneBakeSavedVertexColorFlags.clear();
+        for (const m of meshes) {
+          if (preserveGlass && meshIsAllOpticalOrTransparent(m)) {
+            const firstMat = Array.isArray(m.material) ? m.material[0] : m.material;
+            pushLog(
+              'info',
+              `Preserved glass (${describeOpticalMaterial(firstMat)}) — skipped AO`,
+              m.name,
+            );
+            continue;
+          }
+          const existingColor = m.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+          this.sceneBakeSavedColors.set(m.uuid, existingColor ? existingColor.clone() : null);
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          mats.forEach((mat) => {
+            if (!this.sceneBakeSavedVertexColorFlags.has(mat)) {
+              this.sceneBakeSavedVertexColorFlags.set(
+                mat,
+                Boolean((mat as THREE.MeshStandardMaterial).vertexColors),
+              );
+            }
+          });
+        }
+
+        store.setSceneBake({
+          progressPercent: 45,
+          currentStep: 'Computing ground contact & crevice AO…',
+          logs: [...logs],
         });
-        this.meshGeometryManager.applyBakedMaterial(mesh.uuid, res.material, res.previewDataUrl);
-        bakedCount++;
-      } catch {
-        // Skip unbakeable helper/degenerate mesh safely
+        await yieldFrame();
+
+        const targetRoot = this.assetRoot ?? this.sceneBuilder.userPrimitivesGroup;
+        const res = bakeSmartAmbientOcclusion(targetRoot, {
+          strength: 0.62,
+          groundContactStrength: 0.52,
+          cavityStrength: 0.48,
+          preserveGlass,
+        });
+
+        for (const m of meshes) {
+          if (this.sceneBakeSavedColors.has(m.uuid)) {
+            const bakedAttr = m.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+            if (bakedAttr) this.sceneBakeAppliedAoColors.set(m.uuid, bakedAttr.clone());
+          }
+        }
+
+        const durationMs = Math.round(performance.now() - startTime);
+        pushLog(
+          'success',
+          `Smart AO complete in ${(durationMs / 1000).toFixed(2)}s — ${res.processedMeshes} baked, ${res.skippedGlassMeshes} glass preserved.`,
+        );
+        store.setSceneBake({
+          isBaked: res.processedMeshes > 0,
+          useBakedMaterials: true,
+          isBaking: false,
+          progressPercent: 100,
+          currentStep: 'Done',
+          mode,
+          resolution,
+          preserveGlass,
+          bakedMeshCount: res.processedMeshes,
+          skippedGlassCount: res.skippedGlassMeshes,
+          repackedUvCount: 0,
+          failedMeshCount: 0,
+          lastDurationMs: durationMs,
+          lastError: null,
+          logs: [...logs],
+        });
+        return {
+          ok: res.processedMeshes > 0,
+          message: `Baked Smart AO on ${res.processedMeshes} mesh(es) (${res.skippedGlassMeshes} glass preserved)`,
+          bakedCount: res.processedMeshes,
+          skippedGlassCount: res.skippedGlassMeshes,
+          repackedUvCount: 0,
+          failedCount: 0,
+          durationMs,
+          logs,
+        };
       }
+
+      const targetMode: BakeTargetMode = mode === 'full-unlit' ? 'unlit-basic' : 'lit-hybrid';
+      const lighting = this.lightingManager.getState();
+      const sceneLights = this.sceneBuilder.getLightInfos();
+      const giBounce = this.giVolume.getDirectionalBounceSummary();
+
+      let bakedCount = 0;
+      let skippedGlassCount = 0;
+      let repackedUvCount = 0;
+      let failedCount = 0;
+      const replacedMaterialUuids: string[] = [];
+
+      for (let i = 0; i < meshes.length; i++) {
+        if (abortController.signal.aborted) {
+          pushLog('warn', 'Bake cancelled by user.');
+          break;
+        }
+
+        const mesh = meshes[i];
+        const meshLabel = mesh.name || `Mesh_${i + 1}`;
+        const pct = Math.round(((i + 0.3) / meshes.length) * 92) + 4;
+
+        if (preserveGlass && meshIsAllOpticalOrTransparent(mesh)) {
+          skippedGlassCount += 1;
+          const firstMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          pushLog(
+            'info',
+            `Preserved live glass (${describeOpticalMaterial(firstMat)})`,
+            meshLabel,
+          );
+          store.setSceneBake({
+            progressPercent: pct,
+            currentStep: `Skipping glass (${i + 1}/${meshes.length}): ${meshLabel}`,
+            skippedGlassCount,
+            logs: [...logs],
+          });
+          continue;
+        }
+
+        store.setSceneBake({
+          progressPercent: pct,
+          currentStep: `Baking (${i + 1}/${meshes.length}): ${meshLabel}…`,
+          logs: [...logs],
+        });
+        await yieldFrame();
+
+        try {
+          const res = this.textureBaker.bakeMesh({
+            renderer: this.renderer,
+            mesh,
+            camera: this.cameraRig.activeCamera,
+            lighting,
+            resolution,
+            targetMode,
+            sceneLights,
+            giBounce,
+          });
+          const applied = this.meshGeometryManager.applyBakedMaterial(
+            mesh.uuid,
+            res.material,
+            res.previewDataUrl,
+            res.ownedTextures,
+            true,
+          );
+          if (applied.replacedMaterialUuid) {
+            replacedMaterialUuids.push(applied.replacedMaterialUuid);
+          }
+          bakedCount += 1;
+          if (res.repackedUv1) {
+            repackedUvCount += 1;
+            pushLog(
+              'warn',
+              `Auto-packed UV1 lightmap atlas (tiling UV0 outside [0,1] detected)`,
+              meshLabel,
+            );
+          } else {
+            pushLog('info', `Baked ${resolution}px ${mode}`, meshLabel);
+          }
+        } catch (err) {
+          failedCount += 1;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error(`[Reflecton3D Bake] Failed on "${meshLabel}":`, err);
+          pushLog('error', `Failed: ${errMsg}`, meshLabel);
+        }
+      }
+
+      if (replacedMaterialUuids.length > 0) {
+        this.materialManager.pruneMaterials(replacedMaterialUuids);
+      }
+      const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+      const durationMs = Math.round(performance.now() - startTime);
+      const summaryMsg =
+        bakedCount > 0
+          ? `Pre-baked ${resolution}px ${mode === 'full-unlit' ? 'Full Mobile' : 'Hybrid PBR + GI'} on ${bakedCount} mesh(es)${skippedGlassCount > 0 ? ` · ${skippedGlassCount} glass preserved` : ''}${failedCount > 0 ? ` · ${failedCount} error(s)` : ''}`
+          : 'No opaque meshes were baked.';
+
+      pushLog(failedCount > 0 ? 'warn' : 'success', `${summaryMsg} (${(durationMs / 1000).toFixed(2)}s)`);
+
+      store.setMaterials(materials);
+      store.setSceneBake({
+        isBaked: bakedCount > 0,
+        useBakedMaterials: bakedCount > 0,
+        isBaking: false,
+        progressPercent: 100,
+        currentStep: abortController.signal.aborted ? 'Cancelled' : 'Done',
+        mode,
+        resolution,
+        preserveGlass,
+        bakedMeshCount: bakedCount,
+        skippedGlassCount,
+        repackedUvCount,
+        failedMeshCount: failedCount,
+        lastDurationMs: durationMs,
+        lastError: failedCount > 0 ? `${failedCount} mesh(es) failed — see Bake Log` : null,
+        logs: [...logs],
+      });
+      if (store.selectedObjectUuid) {
+        store.setSelectedMeshData(this.meshGeometryManager.getMeshDataInfo(store.selectedObjectUuid));
+      }
+      this.refreshSceneTree();
+
+      return {
+        ok: bakedCount > 0 && failedCount === 0,
+        message: summaryMsg,
+        bakedCount,
+        skippedGlassCount,
+        repackedUvCount,
+        failedCount,
+        durationMs,
+        logs,
+      };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unexpected bake failure';
+      console.error('[Reflecton3D Bake] Fatal error:', err);
+      pushLog('error', `Fatal error: ${errMsg}`);
+      store.setSceneBake({
+        isBaking: false,
+        progressPercent: 0,
+        currentStep: 'Error',
+        lastError: errMsg,
+        logs: [...logs],
+      });
+      return {
+        ok: false,
+        message: errMsg,
+        bakedCount: 0,
+        skippedGlassCount: 0,
+        repackedUvCount: 0,
+        failedCount: 1,
+        durationMs: Math.round(performance.now() - startTime),
+        logs,
+      };
+    } finally {
+      if (this.bakeAbortController === abortController) {
+        this.bakeAbortController = null;
+      }
+    }
+  }
+
+  /**
+   * Non-destructive 0ms toggle between live PBR/Physical materials and cached baked materials!
+   */
+  public setUseBakedMaterials(enabled: boolean): void {
+    const store = useLabStore.getState();
+    if (!store.sceneBake.isBaked) return;
+
+    if (store.sceneBake.mode === 'ao-only') {
+      const targetRoot = this.assetRoot ?? this.sceneBuilder.userPrimitivesGroup;
+      targetRoot.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (!this.sceneBakeSavedColors.has(obj.uuid)) return;
+        if (enabled) {
+          const aoAttr = this.sceneBakeAppliedAoColors.get(obj.uuid);
+          if (aoAttr) obj.geometry.setAttribute('color', aoAttr.clone());
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((mat) => {
+            if (this.sceneBakeSavedVertexColorFlags.has(mat)) {
+              (mat as THREE.MeshStandardMaterial).vertexColors = true;
+              mat.needsUpdate = true;
+            }
+          });
+        } else {
+          const prevColor = this.sceneBakeSavedColors.get(obj.uuid);
+          if (prevColor) obj.geometry.setAttribute('color', prevColor.clone());
+          else obj.geometry.deleteAttribute('color');
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((mat) => {
+            if (this.sceneBakeSavedVertexColorFlags.has(mat)) {
+              (mat as THREE.MeshStandardMaterial).vertexColors =
+                this.sceneBakeSavedVertexColorFlags.get(mat) ?? false;
+              mat.needsUpdate = true;
+            }
+          });
+        }
+      });
+    } else {
+      this.meshGeometryManager.setAllUseBakedMaterials(enabled);
     }
 
     const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
-    const store = useLabStore.getState();
     store.setMaterials(materials);
-    store.setSceneBake({
-      isBaked: bakedCount > 0,
-      mode,
-      resolution,
-      bakedMeshCount: bakedCount,
-    });
-    if (store.selectedObjectUuid) {
-      store.setSelectedMeshData(this.meshGeometryManager.getMeshDataInfo(store.selectedObjectUuid));
-    }
+    store.setSceneBake({ useBakedMaterials: enabled });
     this.refreshSceneTree();
+  }
 
-    return {
-      ok: bakedCount > 0,
-      message:
-        bakedCount > 0
-          ? `Pre-baked ${resolution}px ${mode === 'full-unlit' ? 'Full Lighting + GI + AO' : 'Hybrid PBR + GI + AO'} on ${bakedCount} mesh(es)`
-          : 'Could not bake lighting onto current meshes.',
-    };
+  public setBakePreserveGlass(preserveGlass: boolean): void {
+    useLabStore.getState().setSceneBake({ preserveGlass });
   }
 
   public restoreSceneFromBake(): void {
@@ -908,17 +1250,25 @@ export class PreviewEngine {
           mat.needsUpdate = true;
         }
       });
-
-      this.meshGeometryManager.restoreLiveMaterialFromBake(obj.uuid);
     });
 
+    const disposedUuids = this.meshGeometryManager.discardAllBakedMaterials();
     this.sceneBakeSavedColors.clear();
+    this.sceneBakeAppliedAoColors.clear();
     this.sceneBakeSavedVertexColorFlags.clear();
 
+    // Prune all disposed baked material slots from MaterialManager (0 Zombie Materials!)
+    this.materialManager.pruneMaterials(disposedUuids);
+    this.materialManager.pruneOrphanedBakedMaterials();
     const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
     const store = useLabStore.getState();
     store.setMaterials(materials);
-    store.setSceneBake({ isBaked: false, bakedMeshCount: 0 });
+    store.setSceneBake({
+      ...INITIAL_SCENE_BAKE,
+      preserveGlass: store.sceneBake.preserveGlass,
+      mode: store.sceneBake.mode,
+      resolution: store.sceneBake.resolution,
+    });
     if (store.selectedObjectUuid) {
       store.setSelectedMeshData(this.meshGeometryManager.getMeshDataInfo(store.selectedObjectUuid));
     }
@@ -1267,7 +1617,7 @@ export class PreviewEngine {
           message: 'Select one or more vertices or faces in Edit Mode before clicking Assign.',
         };
       }
-      const materials = this.materialManager.syncMeshReferences(this.assetRoot);
+      const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
       const store = useLabStore.getState();
       store.setMaterials(materials);
       store.setEditMode(state);
@@ -1328,10 +1678,8 @@ export class PreviewEngine {
     }
     const info = this.meshGeometryManager.resetMeshGeometry(meshUuid);
 
-    if (this.assetRoot) {
-      const materials = this.materialManager.indexAsset(this.assetRoot);
-      useLabStore.getState().setMaterials(materials);
-    }
+    const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+    useLabStore.getState().setMaterials(materials);
     if (useLabStore.getState().selectedObjectUuid === meshUuid) {
       this.selectionManager.selectByUuid(meshUuid);
     }
@@ -1363,27 +1711,35 @@ export class PreviewEngine {
       giBounce: this.giVolume.getDirectionalBounceSummary(),
     });
 
-    const info = this.meshGeometryManager.applyBakedMaterial(
+    const applied = this.meshGeometryManager.applyBakedMaterial(
       meshUuid,
       result.material,
       result.previewDataUrl,
+      result.ownedTextures,
+      true,
     );
+    if (applied.replacedMaterialUuid) {
+      this.materialManager.pruneMaterials([applied.replacedMaterialUuid]);
+    }
 
-    const materials = this.materialManager.syncMeshReferences(this.assetRoot);
+    const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
     const store = useLabStore.getState();
     store.setMaterials(materials);
-    store.setSelectedMeshData(info);
+    store.setSelectedMeshData(applied.info);
     this.refreshSceneTree();
 
     return {
       ok: true,
-      message: `Pre-baked ${resolution}×${resolution} texture for "${mesh.name}"${result.generatedUv ? ' (auto-generated UVs)' : ''}`,
+      message: `Pre-baked ${resolution}×${resolution} texture for "${mesh.name}"${result.repackedUv1 ? ' (auto-packed UV1)' : result.generatedUv ? ' (auto-generated UVs)' : ''}`,
     };
   }
 
   public restoreMeshFromBake(meshUuid: string): void {
-    const info = this.meshGeometryManager.restoreLiveMaterialFromBake(meshUuid);
-    const materials = this.materialManager.syncMeshReferences(this.assetRoot);
+    const { info, disposedMaterialUuid } = this.meshGeometryManager.restoreLiveMaterialFromBake(meshUuid);
+    if (disposedMaterialUuid) {
+      this.materialManager.pruneMaterials([disposedMaterialUuid]);
+    }
+    const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
     const store = useLabStore.getState();
     store.setMaterials(materials);
     store.setSelectedMeshData(info);
@@ -1618,10 +1974,10 @@ export class PreviewEngine {
     return filename;
   }
 
-  public async exportWebBundle(
+  public async buildWebBundleBlob(
     options: BundleExportOptions,
     onProgress?: (progress: BundleExportProgress) => void,
-  ): Promise<BundleExportResult> {
+  ): Promise<{ blob: Blob; result: BundleExportResult }> {
     if (!this.assetRoot || !this.currentMetadata) {
       throw new Error('Load a 3D asset (or Demo Rig) before exporting a multi-tier Web Bundle.');
     }
@@ -1629,6 +1985,13 @@ export class PreviewEngine {
     const wasComparing = this.materialManager.isComparingOriginal();
     if (wasComparing) {
       this.materialManager.setCompareOriginal(false);
+    }
+
+    // Temporarily switch off active viewport bake so High tier exports pristine PBR and Low tier isn't double-baked!
+    const bakeState = useLabStore.getState().sceneBake;
+    const wasUsingBake = bakeState.isBaked && bakeState.useBakedMaterials;
+    if (wasUsingBake) {
+      this.setUseBakedMaterials(false);
     }
 
     try {
@@ -1639,7 +2002,7 @@ export class PreviewEngine {
         ? await this.renderPipeline.contactShadows.exportPngBytes()
         : null;
 
-      return await this.bundleExporter.exportWebBundle({
+      return await this.bundleExporter.buildWebBundleBlob({
         renderer: this.renderer,
         camera: this.cameraRig.activeCamera,
         assetRoot: this.assetRoot,
@@ -1653,10 +2016,22 @@ export class PreviewEngine {
         onProgress,
       });
     } finally {
+      if (wasUsingBake) {
+        this.setUseBakedMaterials(true);
+      }
       if (wasComparing) {
         this.materialManager.setCompareOriginal(true);
       }
     }
+  }
+
+  public async exportWebBundle(
+    options: BundleExportOptions,
+    onProgress?: (progress: BundleExportProgress) => void,
+  ): Promise<BundleExportResult> {
+    const { blob, result } = await this.buildWebBundleBlob(options, onProgress);
+    triggerDownload(blob, result.filename);
+    return result;
   }
 
   public async importWebsiteConfigFile(file: File): Promise<void> {
@@ -1670,7 +2045,9 @@ export class PreviewEngine {
       if (parsed.lighting.preset) {
         this.lightingManager.applyPreset(parsed.lighting.preset, false);
       }
-      const nextLighting = this.lightingManager.updateSettings(parsed.lighting);
+      // Never inject phantom customEnvName without the actual HDR/EXR file loaded
+      const sanitizedLighting = { ...parsed.lighting, customEnvName: null };
+      const nextLighting = this.lightingManager.updateSettings(sanitizedLighting);
       useLabStore.getState().setLighting(nextLighting);
     }
 
@@ -1834,6 +2211,8 @@ export class PreviewEngine {
     this.bounceProbe.dispose();
     this.renderPipeline.dispose();
     this.editModeManager.dispose();
+    this.textureBaker.dispose();
+    this.bundleExporter.dispose();
     this.meshGeometryManager.dispose();
     this.selectionManager.dispose();
     this.lightingManager.dispose();

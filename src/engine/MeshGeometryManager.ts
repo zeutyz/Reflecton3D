@@ -9,8 +9,10 @@ interface TrackedMeshRecord {
   normalsMode: MeshNormalsMode;
   autoSmoothAngle: number;
   hasBakedTexture: boolean;
+  usingBakedMaterial: boolean;
   bakedPreviewDataUrl: string | null;
   bakedMaterial: THREE.Material | null;
+  bakedOwnedTextures: THREE.Texture[];
   preBakeMaterial: THREE.Material | THREE.Material[] | null;
 }
 
@@ -37,18 +39,25 @@ export class MeshGeometryManager {
       normalsMode: 'original',
       autoSmoothAngle: 30,
       hasBakedTexture: false,
+      usingBakedMaterial: false,
       bakedPreviewDataUrl: null,
       bakedMaterial: null,
+      bakedOwnedTextures: [],
       preBakeMaterial: null,
     });
   }
 
-  public unregisterMesh(meshUuid: string): void {
+  public unregisterMesh(meshUuid: string): string[] {
     const rec = this.records.get(meshUuid);
-    if (!rec) return;
+    if (!rec) return [];
+    const disposedUuids: string[] = [];
     rec.originalGeometry.dispose();
-    if (rec.bakedMaterial) this.disposeMaterial(rec.bakedMaterial);
+    if (rec.bakedMaterial) {
+      disposedUuids.push(rec.bakedMaterial.uuid);
+      this.disposeBakedRecord(rec);
+    }
     this.records.delete(meshUuid);
+    return disposedUuids;
   }
 
   public getMeshDataInfo(meshUuid: string | null): MeshDataInfo | null {
@@ -142,42 +151,90 @@ export class MeshGeometryManager {
     meshUuid: string,
     bakedMaterial: THREE.Material,
     previewDataUrl: string,
-  ): MeshDataInfo | null {
+    ownedTextures: THREE.Texture[] = [],
+    activate = true,
+  ): { info: MeshDataInfo | null; replacedMaterialUuid: string | null } {
     const rec = this.records.get(meshUuid);
-    if (!rec) return null;
+    if (!rec) return { info: null, replacedMaterialUuid: null };
 
+    let replacedMaterialUuid: string | null = null;
     if (!rec.hasBakedTexture) {
       rec.preBakeMaterial = Array.isArray(rec.mesh.material)
         ? [...rec.mesh.material]
         : rec.mesh.material;
     } else if (rec.bakedMaterial) {
-      this.disposeMaterial(rec.bakedMaterial);
+      replacedMaterialUuid = rec.bakedMaterial.uuid;
+      this.disposeBakedRecord(rec);
     }
 
     rec.bakedMaterial = bakedMaterial;
+    rec.bakedOwnedTextures = ownedTextures;
     rec.hasBakedTexture = true;
+    rec.usingBakedMaterial = activate;
     rec.bakedPreviewDataUrl = previewDataUrl;
-    rec.mesh.material = bakedMaterial;
+    if (activate) {
+      rec.mesh.material = bakedMaterial;
+    }
 
-    return this.getMeshDataInfo(meshUuid);
+    return { info: this.getMeshDataInfo(meshUuid), replacedMaterialUuid };
   }
 
-  public restoreLiveMaterialFromBake(meshUuid: string): MeshDataInfo | null {
+  /**
+   * Non-destructively toggles between live original PBR and cached baked material (0ms swap, no disposal!).
+   */
+  public setUseBakedMaterial(meshUuid: string, useBaked: boolean): boolean {
     const rec = this.records.get(meshUuid);
-    if (!rec || !rec.hasBakedTexture) return this.getMeshDataInfo(meshUuid);
+    if (!rec || !rec.hasBakedTexture || !rec.bakedMaterial || !rec.preBakeMaterial) {
+      return false;
+    }
+    rec.usingBakedMaterial = useBaked;
+    rec.mesh.material = useBaked ? rec.bakedMaterial : rec.preBakeMaterial;
+    return true;
+  }
 
+  public setAllUseBakedMaterials(useBaked: boolean): number {
+    let swapped = 0;
+    this.records.forEach((rec) => {
+      if (rec.hasBakedTexture && rec.bakedMaterial && rec.preBakeMaterial) {
+        rec.usingBakedMaterial = useBaked;
+        rec.mesh.material = useBaked ? rec.bakedMaterial : rec.preBakeMaterial;
+        swapped += 1;
+      }
+    });
+    return swapped;
+  }
+
+  public restoreLiveMaterialFromBake(meshUuid: string): {
+    info: MeshDataInfo | null;
+    disposedMaterialUuid: string | null;
+  } {
+    const rec = this.records.get(meshUuid);
+    if (!rec || !rec.hasBakedTexture) {
+      return { info: this.getMeshDataInfo(meshUuid), disposedMaterialUuid: null };
+    }
+
+    const disposedMaterialUuid = rec.bakedMaterial?.uuid ?? null;
     if (rec.preBakeMaterial) {
       rec.mesh.material = rec.preBakeMaterial;
     }
-    if (rec.bakedMaterial) {
-      this.disposeMaterial(rec.bakedMaterial);
-      rec.bakedMaterial = null;
-    }
+    this.disposeBakedRecord(rec);
     rec.preBakeMaterial = null;
     rec.hasBakedTexture = false;
+    rec.usingBakedMaterial = false;
     rec.bakedPreviewDataUrl = null;
 
-    return this.getMeshDataInfo(meshUuid);
+    return { info: this.getMeshDataInfo(meshUuid), disposedMaterialUuid };
+  }
+
+  public discardAllBakedMaterials(): string[] {
+    const disposedUuids: string[] = [];
+    this.records.forEach((rec, uuid) => {
+      if (rec.hasBakedTexture) {
+        const res = this.restoreLiveMaterialFromBake(uuid);
+        if (res.disposedMaterialUuid) disposedUuids.push(res.disposedMaterialUuid);
+      }
+    });
+    return disposedUuids;
   }
 
   public getBakedPreviewDataUrl(meshUuid: string): string | null {
@@ -188,21 +245,24 @@ export class MeshGeometryManager {
     return this.records.get(meshUuid)?.mesh ?? null;
   }
 
-  private disposeMaterial(mat: THREE.Material): void {
-    for (const val of Object.values(mat)) {
-      if (val && (val as THREE.Texture).isTexture) {
-        (val as THREE.Texture).dispose();
-      }
+  /**
+   * Disposes ONLY the baked material and its own newly created textures — NEVER disposing shared live PBR maps!
+   */
+  private disposeBakedRecord(rec: TrackedMeshRecord): void {
+    for (const tex of rec.bakedOwnedTextures) {
+      tex.dispose();
     }
-    mat.dispose();
+    rec.bakedOwnedTextures = [];
+    if (rec.bakedMaterial) {
+      rec.bakedMaterial.dispose();
+      rec.bakedMaterial = null;
+    }
   }
 
   public dispose(): void {
     this.records.forEach((rec) => {
       rec.originalGeometry.dispose();
-      if (rec.bakedMaterial) {
-        this.disposeMaterial(rec.bakedMaterial);
-      }
+      this.disposeBakedRecord(rec);
     });
     this.records.clear();
   }

@@ -3,11 +3,12 @@ import { buildZipBlob, type ZipEntry } from '@/utils/zipBuilder';
 import {
   bakeSmartAmbientOcclusion,
   cloneHierarchyForExport,
+  disposeExportClone,
   resizeTexturesOnClone,
 } from './AmbientOcclusionBaker';
 import { ExportManager, slugifyAssetName, triggerDownload } from './ExportManager';
+import { meshIsAllOpticalOrTransparent } from './MaterialClassifier';
 import { TextureBaker } from './TextureBaker';
-import { disposeObject3D } from './AssetLoader';
 import type { DirectionalBounceSummary } from './GIProbeVolumeManager';
 import type {
   BundleExportOptions,
@@ -119,7 +120,9 @@ export class BundleExporter {
   private readonly exportManager = new ExportManager();
   private readonly textureBaker = new TextureBaker();
 
-  public async exportWebBundle(params: BundleExportParams): Promise<BundleExportResult> {
+  public async buildWebBundleBlob(
+    params: BundleExportParams,
+  ): Promise<{ blob: Blob; result: BundleExportResult }> {
     const {
       renderer,
       camera,
@@ -136,128 +139,154 @@ export class BundleExporter {
 
     const slug = slugifyAssetName(config.asset);
     const entries: ZipEntry[] = [];
-    const createdTexturesToDispose: THREE.Texture[] = [];
 
     const report = (step: string, percent: number) => {
       onProgress?.({ step, percent });
     };
 
-    try {
-      // 1. High Quality GLB (full resolution PBR / Physical KHR)
-      if (options.includeHigh) {
-        report('Exporting High Quality GLB…', 15);
-        const highBuf = await this.exportManager.exportGlbBuffer(assetRoot, animations);
-        entries.push({ path: config.tiers.high, data: new Uint8Array(highBuf) });
-      }
+    // 1. High Quality GLB (full resolution PBR / Physical KHR)
+    if (options.includeHigh) {
+      report('Exporting High Quality GLB…', 15);
+      const highBuf = await this.exportManager.exportGlbBuffer(assetRoot, animations);
+      entries.push({ path: config.tiers.high, data: new Uint8Array(highBuf) });
+    }
 
-      // 2. Mid Quality GLB (<=1024px textures + Smart Baked Ambient Occlusion)
-      if (options.includeMid) {
-        report('Baking Smart AO & Mid Quality GLB (1024px)…', 42);
-        const midClone = cloneHierarchyForExport(assetRoot);
-        try {
-          const resized = resizeTexturesOnClone(midClone, 1024);
-          createdTexturesToDispose.push(...resized.createdTextures);
+    // 2. Mid Quality GLB (<=1024px textures + Smart Baked Ambient Occlusion preserving glass!)
+    if (options.includeMid) {
+      report('Baking Smart AO & Mid Quality GLB (1024px)…', 42);
+      const midClone = cloneHierarchyForExport(assetRoot);
+      const midOwnedTextures: THREE.Texture[] = [];
+      try {
+        const resized = resizeTexturesOnClone(midClone, 1024);
+        midOwnedTextures.push(...resized.createdTextures);
 
-          if (options.bakeAoOnMid) {
-            bakeSmartAmbientOcclusion(midClone, {
-              strength: 0.56,
-              groundContactStrength: 0.48,
-              cavityStrength: 0.44,
-            });
-          }
-
-          const midBuf = await this.exportManager.exportGlbBuffer(midClone, animations);
-          entries.push({ path: config.tiers.mid, data: new Uint8Array(midBuf) });
-        } finally {
-          disposeObject3D(midClone);
+        if (options.bakeAoOnMid) {
+          bakeSmartAmbientOcclusion(midClone, {
+            strength: 0.56,
+            groundContactStrength: 0.48,
+            cavityStrength: 0.44,
+            preserveGlass: true,
+          });
         }
+
+        const midBuf = await this.exportManager.exportGlbBuffer(midClone, animations);
+        entries.push({ path: config.tiers.mid, data: new Uint8Array(midBuf) });
+      } finally {
+        // Dispose ONLY export-owned textures — NEVER live viewport shared GPU textures!
+        disposeExportClone(midClone, midOwnedTextures);
       }
+    }
 
-      // 3. Low Quality GLB (<=512px textures + Smart Baked AO + Optional Full Light Pre-Bake)
-      if (options.includeLow) {
-        report('Baking Ultra-Light Mobile Low Quality GLB (512px)…', 70);
-        const lowClone = cloneHierarchyForExport(assetRoot);
-        try {
-          const resized = resizeTexturesOnClone(lowClone, 512);
-          createdTexturesToDispose.push(...resized.createdTextures);
+    // 3. Low Quality GLB (<=512px textures + Smart Baked AO + Optional Light Pre-Bake preserving glass!)
+    if (options.includeLow) {
+      report('Baking Ultra-Light Mobile Low Quality GLB (512px)…', 70);
+      const lowClone = cloneHierarchyForExport(assetRoot);
+      const lowOwnedTextures: THREE.Texture[] = [];
+      try {
+        const resized = resizeTexturesOnClone(lowClone, 512);
+        lowOwnedTextures.push(...resized.createdTextures);
 
-          bakeSmartAmbientOcclusion(lowClone, {
-            strength: 0.65,
-            groundContactStrength: 0.55,
-            cavityStrength: 0.5,
+        bakeSmartAmbientOcclusion(lowClone, {
+          strength: 0.65,
+          groundContactStrength: 0.55,
+          cavityStrength: 0.5,
+          preserveGlass: true,
+        });
+
+        if (options.bakeLightingOnLow) {
+          const lowMeshes: THREE.Mesh[] = [];
+          lowClone.traverse((obj) => {
+            if (obj instanceof THREE.Mesh && obj.visible) {
+              lowMeshes.push(obj);
+            }
           });
 
-          if (options.bakeLightingOnLow) {
-            lowClone.traverse((obj) => {
-              if (obj instanceof THREE.Mesh && obj.visible) {
-                try {
-                  const res = this.textureBaker.bakeMesh({
-                    renderer,
-                    mesh: obj,
-                    camera,
-                    lighting,
-                    resolution: 512,
-                    targetMode: 'unlit-basic',
-                    sceneLights: config.sceneLights,
-                    giBounce,
-                  });
-                  obj.material = res.material;
-                  createdTexturesToDispose.push(res.texture);
-                } catch {
-                  // Keep AO-baked material fallback if a single mesh cannot be UV-baked
-                }
-              }
-            });
+          for (let i = 0; i < lowMeshes.length; i++) {
+            const obj = lowMeshes[i];
+            if (meshIsAllOpticalOrTransparent(obj)) {
+              continue;
+            }
+            const pct = 70 + Math.round(((i + 1) / Math.max(1, lowMeshes.length)) * 13);
+            report(`Baking Low tier (${i + 1}/${lowMeshes.length}): ${obj.name || 'Mesh'}…`, pct);
+            await new Promise((r) => setTimeout(r, 0));
+            try {
+              const res = this.textureBaker.bakeMesh({
+                renderer,
+                mesh: obj,
+                camera,
+                lighting,
+                resolution: 512,
+                targetMode: 'unlit-basic',
+                sceneLights: config.sceneLights,
+                giBounce,
+              });
+              const prevMats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              prevMats.forEach((m) => m?.dispose());
+              obj.material = res.material;
+              lowOwnedTextures.push(...res.ownedTextures);
+            } catch (err) {
+              console.warn(`[BundleExporter] Skipped UV bake on "${obj.name}":`, err);
+            }
           }
-
-          const lowBuf = await this.exportManager.exportGlbBuffer(lowClone, animations);
-          entries.push({ path: config.tiers.low, data: new Uint8Array(lowBuf) });
-        } finally {
-          disposeObject3D(lowClone);
         }
-      }
 
-      // 4. Real Contact Shadow PNG
-      if (options.includeContactShadow && contactShadowPng) {
-        report('Adding Real Silhouette Contact Shadow PNG…', 85);
-        entries.push({ path: 'contact-shadow.png', data: contactShadowPng });
+        const lowBuf = await this.exportManager.exportGlbBuffer(lowClone, animations);
+        entries.push({ path: config.tiers.low, data: new Uint8Array(lowBuf) });
+      } finally {
+        disposeExportClone(lowClone, lowOwnedTextures);
       }
+    }
 
-      // 5. scene-config.json (v3.0) + setup-threejs.js
-      report('Generating scene-config.json & setup-threejs.js…', 90);
+    // 4. Real Contact Shadow PNG
+    if (options.includeContactShadow && contactShadowPng) {
+      report('Adding Real Silhouette Contact Shadow PNG…', 85);
+      entries.push({ path: 'contact-shadow.png', data: contactShadowPng });
+    }
+
+    // 5. scene-config.json (v3.0) + setup-threejs.js
+    report('Generating scene-config.json & setup-threejs.js…', 90);
+    entries.push({
+      path: 'scene-config.json',
+      data: JSON.stringify(config, null, 2),
+    });
+    entries.push({
+      path: 'setup-threejs.js',
+      data: this.exportManager.generateThreeJsSnippet(config, renderQuality),
+    });
+
+    // 6. README.md usage guide
+    const includedFiles = entries.map((e) => e.path);
+    if (options.includeReadme) {
+      includedFiles.push('README.md');
       entries.push({
-        path: 'scene-config.json',
-        data: JSON.stringify(config, null, 2),
+        path: 'README.md',
+        data: generateBundleReadme(config, options, includedFiles),
       });
-      entries.push({
-        path: 'setup-threejs.js',
-        data: this.exportManager.generateThreeJsSnippet(config, renderQuality),
-      });
+    }
 
-      // 6. README.md usage guide
-      const includedFiles = entries.map((e) => e.path);
-      if (options.includeReadme) {
-        includedFiles.push('README.md');
-        entries.push({
-          path: 'README.md',
-          data: generateBundleReadme(config, options, includedFiles),
-        });
-      }
+    report('Packaging ZIP archive…', 96);
+    const blob = buildZipBlob(entries);
+    const filename = `${slug}_web_bundle.zip`;
+    report('Bundle ready!', 100);
 
-      report('Packaging ZIP archive…', 96);
-      const blob = buildZipBlob(entries);
-      const filename = `${slug}_web_bundle.zip`;
-      triggerDownload(blob, filename);
-
-      report('Bundle ready!', 100);
-      return {
+    return {
+      blob,
+      result: {
         filename,
         fileCount: entries.length,
         totalBytes: blob.size,
         includedFiles,
-      };
-    } finally {
-      createdTexturesToDispose.forEach((tex) => tex.dispose());
-    }
+      },
+    };
+  }
+
+  public async exportWebBundle(params: BundleExportParams): Promise<BundleExportResult> {
+    const { blob, result } = await this.buildWebBundleBlob(params);
+    triggerDownload(blob, result.filename);
+    return result;
+  }
+
+  public dispose(): void {
+    this.textureBaker.dispose();
   }
 }

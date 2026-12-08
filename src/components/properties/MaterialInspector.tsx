@@ -28,6 +28,7 @@ export interface MaterialInspectorProps {
   onResetAllMaterials: () => void;
   onUpgradeToPhysical: (uuid: string) => void;
   onToggleCompareOriginal: (comparing: boolean) => void;
+  onSetUseBakedMaterials?: (enabled: boolean) => void;
   onExportGlb: () => Promise<void>;
   onCopyMaterialDiff: () => Promise<void>;
 }
@@ -52,6 +53,7 @@ export function MaterialInspector({
   onResetAllMaterials,
   onUpgradeToPhysical,
   onToggleCompareOriginal,
+  onSetUseBakedMaterials,
   onExportGlb,
   onCopyMaterialDiff,
 }: MaterialInspectorProps) {
@@ -61,8 +63,10 @@ export function MaterialInspector({
   const selectedMeshData = useLabStore((s) => s.selectedMeshData);
   const editMode = useLabStore((s) => s.editMode);
   const isComparingOriginal = useLabStore((s) => s.isComparingOriginal);
+  const sceneBake = useLabStore((s) => s.sceneBake);
 
   const [presetFilter, setPresetFilter] = useState<'all' | MaterialPresetCategory>('glass');
+  const [slotFilter, setSlotFilter] = useState<'live' | 'baked' | 'all'>('live');
 
   const activeMat =
     materials.find((m) => m.uuid === selectedMaterialUuid) ?? materials[0] ?? null;
@@ -139,49 +143,104 @@ export function MaterialInspector({
           </div>
         }
       >
-        <div className="bl-scroll max-h-[112px] space-y-0.5 overflow-y-auto rounded-[3px] border border-[#1d1d1d] bg-[#222222] p-1">
-          {materials.map((mat) => {
-            const selected = mat.uuid === activeMat.uuid;
-            const modified = mat.modifiedKeys.length > 0 || mat.wasUpgradedToPhysical;
-            return (
-              <button
-                key={mat.uuid}
-                type="button"
-                onClick={() => onSelectMaterial(mat.uuid)}
-                className={cn(
-                  'flex h-[22px] w-full items-center justify-between gap-2 rounded-[2px] px-1.5 text-left text-[11px] transition-colors',
-                  selected
-                    ? 'bg-[#4772b3] text-white'
-                    : 'text-[#d0d0d0] hover:bg-white/[0.06]',
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="h-3 w-3 shrink-0 rounded-full border border-black/40"
-                    style={{ backgroundColor: mat.values.baseColor }}
-                  />
-                  <span className="truncate">{mat.name}</span>
-                </span>
-                <span className="flex shrink-0 items-center gap-1">
-                  {modified && (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-[#e0a629]"
-                      title="Modified from original"
-                    />
+        {sceneBake.isBaked && onSetUseBakedMaterials && (
+          <div className="mb-1.5 flex items-center justify-between gap-2 rounded-[3px] border border-[#3a4d3f] bg-[#202923] px-2 py-1">
+            <label className="flex cursor-pointer items-center gap-1.5 text-[10.5px] font-medium text-[#d8f5e0]">
+              <input
+                type="checkbox"
+                checked={sceneBake.useBakedMaterials}
+                onChange={(e) => onSetUseBakedMaterials(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#3a9c5a]"
+              />
+              <span>Use Baked Materials</span>
+            </label>
+            <div className="flex gap-0.5 rounded-[2px] bg-[#181f1a] p-0.5">
+              {(
+                [
+                  ['live', `Live (${materials.filter((m) => !m.isBaked).length})`],
+                  ['baked', `Baked (${materials.filter((m) => m.isBaked).length})`],
+                  ['all', 'All'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSlotFilter(id)}
+                  className={cn(
+                    'rounded-[2px] px-1.5 py-0.5 text-[9px] font-medium',
+                    slotFilter === id ? 'bg-[#4772b3] text-white' : 'text-[#9cb0a2] hover:text-white',
                   )}
-                  <span
-                    className={cn(
-                      'font-mono-tech rounded-[2px] px-1 text-[9.5px]',
-                      selected ? 'bg-black/25 text-white/90' : 'bg-[#303030] text-[#9b9b9b]',
-                    )}
-                  >
-                    {mat.isPhysical ? 'PHYS' : 'PBR'}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="bl-scroll max-h-[164px] space-y-0.5 overflow-y-auto rounded-[3px] border border-[#1d1d1d] bg-[#222222] p-1">
+          {materials
+            .filter((m) => {
+              if (!sceneBake.isBaked || slotFilter === 'all') return true;
+              return slotFilter === 'baked' ? Boolean(m.isBaked) : !m.isBaked;
+            })
+            .map((mat) => {
+              const selected = mat.uuid === activeMat.uuid;
+              const modified = mat.modifiedKeys.length > 0 || mat.wasUpgradedToPhysical;
+              const badge = mat.isBaked
+                ? mat.type === 'MeshBasicMaterial'
+                  ? 'UNLIT'
+                  : 'BAKED'
+                : mat.isGlass
+                  ? 'GLASS'
+                  : mat.isPhysical
+                    ? 'PHYS'
+                    : 'PBR';
+              return (
+                <button
+                  key={mat.uuid}
+                  type="button"
+                  onClick={() => onSelectMaterial(mat.uuid)}
+                  className={cn(
+                    'flex h-[22px] w-full items-center justify-between gap-2 rounded-[2px] px-1.5 text-left text-[11px] transition-colors',
+                    selected
+                      ? 'bg-[#4772b3] text-white'
+                      : 'text-[#d0d0d0] hover:bg-white/[0.06]',
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="h-3 w-3 shrink-0 rounded-full border border-black/40"
+                      style={{ backgroundColor: mat.values.baseColor }}
+                    />
+                    <span className="truncate">{mat.name}</span>
                   </span>
-                </span>
-              </button>
-            );
-          })}
+                  <span className="flex shrink-0 items-center gap-1">
+                    {modified && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-[#e0a629]"
+                        title="Modified from original"
+                      />
+                    )}
+                    <span
+                      className={cn(
+                        'font-mono-tech rounded-[2px] px-1 text-[9.5px]',
+                        selected
+                          ? 'bg-black/25 text-white/90'
+                          : mat.isGlass
+                            ? 'bg-[#1f3b4d] text-[#8ad8ff]'
+                            : mat.isBaked
+                              ? 'bg-[#3f311d] text-[#f2c478]'
+                              : 'bg-[#303030] text-[#9b9b9b]',
+                      )}
+                    >
+                      {badge}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
         </div>
 
         {/* Blender Assign Button (Object Mode whole mesh OR Edit Mode selected vertices/faces) */}

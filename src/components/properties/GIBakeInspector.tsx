@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Box,
   CheckCircle2,
   Eye,
@@ -8,8 +9,9 @@ import {
   Package,
   RefreshCw,
   Sparkles,
+  Square,
+  Terminal,
   Trash2,
-  Undo2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLabStore } from '@/store/useLabStore';
@@ -35,7 +37,14 @@ export interface GIBakeInspectorProps {
   onClearGIProbes: () => void;
   onUpdateRenderQuality: (patch: Partial<RenderQualityState>) => void;
   onRebakeContactShadow: () => void;
-  onBakeScene: (mode: SceneBakeMode, resolution: BakeResolution) => void;
+  onBakeScene: (
+    mode: SceneBakeMode,
+    resolution: BakeResolution,
+    preserveGlass: boolean,
+  ) => Promise<void>;
+  onCancelBake: () => void;
+  onSetUseBakedMaterials: (enabled: boolean) => void;
+  onSetPreserveGlass: (preserve: boolean) => void;
   onRestoreSceneBake: () => void;
   onOpenExportStudio: () => void;
 }
@@ -77,6 +86,9 @@ export function GIBakeInspector({
   onUpdateRenderQuality,
   onRebakeContactShadow,
   onBakeScene,
+  onCancelBake,
+  onSetUseBakedMaterials,
+  onSetPreserveGlass,
   onRestoreSceneBake,
   onOpenExportStudio,
 }: GIBakeInspectorProps) {
@@ -88,6 +100,8 @@ export function GIBakeInspector({
   const [bakeMode, setBakeMode] = useState<SceneBakeMode>('hybrid-pbr');
   const [bakeRes, setBakeRes] = useState<BakeResolution>(1024);
   const [isBakingProbes, setIsBakingProbes] = useState(false);
+  const [showBakeLogs, setShowBakeLogs] = useState(false);
+  const isBasicTier = renderQuality.tier === 'basic-web';
 
   const handleCalculateProbes = async () => {
     setIsBakingProbes(true);
@@ -300,17 +314,29 @@ export function GIBakeInspector({
       {/* STEP 2: Grounding & Real-Time AO (Unlocked on Ultra & Standard!) */}
       <CollapsibleSection title="2 · Contact Shadow & AO" defaultOpen>
         <div className="space-y-1.5">
-          <div className="space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#252525] p-2">
+          {isBasicTier && (
+            <div className="rounded-[3px] border border-[#4a3e28] bg-[#2c261c] px-2 py-1 text-[9.5px] text-[#e8c67d]">
+              Real-time Contact Shadow &amp; GTAO are simulated OFF in Basic Web tier — use Step 3
+              Pre-Bake below!
+            </div>
+          )}
+          <div
+            className={cn(
+              'space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#252525] p-2',
+              isBasicTier && 'opacity-55',
+            )}
+          >
             <label className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-[#e4e4e4]">
               <span>Real Contact Shadow</span>
               <input
                 type="checkbox"
+                disabled={isBasicTier}
                 checked={renderQuality.contactShadow}
                 onChange={(e) => onUpdateRenderQuality({ contactShadow: e.target.checked })}
                 className="h-3.5 w-3.5 accent-[#4772b3]"
               />
             </label>
-            {renderQuality.contactShadow && (
+            {renderQuality.contactShadow && !isBasicTier && (
               <div className="space-y-1 pt-1">
                 <PropertyScrubber
                   label="Opacity"
@@ -349,17 +375,23 @@ export function GIBakeInspector({
             )}
           </div>
 
-          <div className="space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#252525] p-2">
+          <div
+            className={cn(
+              'space-y-1.5 rounded-[3px] border border-[#3a3a3a] bg-[#252525] p-2',
+              isBasicTier && 'opacity-55',
+            )}
+          >
             <label className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-[#e4e4e4]">
               <span>Ambient Occlusion (GTAO)</span>
               <input
                 type="checkbox"
+                disabled={isBasicTier}
                 checked={renderQuality.gtaoEnabled}
                 onChange={(e) => onUpdateRenderQuality({ gtaoEnabled: e.target.checked })}
                 className="h-3.5 w-3.5 accent-[#4772b3]"
               />
             </label>
-            {renderQuality.gtaoEnabled && (
+            {renderQuality.gtaoEnabled && !isBasicTier && (
               <div className="space-y-1 pt-1">
                 <PropertyScrubber
                   label="AO Strength"
@@ -393,9 +425,13 @@ export function GIBakeInspector({
         title="3 · Easy Pre-Bake to Textures"
         defaultOpen
         badge={
-          sceneBake.isBaked ? (
-            <span className="rounded-[2px] bg-[#3a9c5a]/30 px-1 text-[9.5px] text-[#7be098]">
-              Baked
+          sceneBake.isBaking ? (
+            <span className="font-mono-tech shrink-0 whitespace-nowrap rounded-[2px] bg-[#c97e24]/35 px-1.5 py-0.5 text-[9.5px] leading-none text-[#ffd08a]">
+              {sceneBake.progressPercent}%
+            </span>
+          ) : sceneBake.isBaked ? (
+            <span className="shrink-0 whitespace-nowrap rounded-[2px] bg-[#3a9c5a]/30 px-1.5 py-0.5 text-[9.5px] leading-none text-[#7be098]">
+              {sceneBake.useBakedMaterials ? 'Baked ON' : 'Baked OFF'}
             </span>
           ) : null
         }
@@ -408,10 +444,11 @@ export function GIBakeInspector({
                 <button
                   key={m.id}
                   type="button"
+                  disabled={sceneBake.isBaking}
                   aria-pressed={active}
                   onClick={() => setBakeMode(m.id)}
                   className={cn(
-                    'flex w-full flex-col rounded-[3px] border px-2 py-1.5 text-left transition-colors',
+                    'flex w-full flex-col rounded-[3px] border px-2 py-1.5 text-left transition-colors disabled:opacity-50',
                     active
                       ? 'border-[#5a84c4] bg-[#4772b3]/25 text-white'
                       : 'border-[#3a3a3a] bg-[#242424] text-[#d4d4d4] hover:bg-[#303030]',
@@ -432,6 +469,7 @@ export function GIBakeInspector({
                   <button
                     key={res}
                     type="button"
+                    disabled={sceneBake.isBaking}
                     onClick={() => setBakeRes(res)}
                     className={cn(
                       'font-mono-tech rounded-[2px] px-1.5 py-0.5 text-[9.5px]',
@@ -445,27 +483,172 @@ export function GIBakeInspector({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => onBakeScene(bakeMode, bakeRes)}
-            className="flex h-[28px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#e0a64b]/80 bg-[#c97e24] text-[11px] font-semibold text-white hover:bg-[#d98c2e]"
-          >
-            <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Bake Scene Lighting &amp; AO</span>
-          </button>
+          {/* Glass / Transmission Preservation Checkbox (ON by default!) */}
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-[3px] border border-[#364758] bg-[#202933] px-2 py-1.5 text-[10.5px] text-[#d8ecff]">
+            <span className="leading-tight">
+              Preserve Glass &amp; Transparent Materials
+              <span className="block text-[9px] text-[#8eb3d6]">
+                Keeps transmission / IOR / alpha glass live instead of solid
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              disabled={sceneBake.isBaking}
+              checked={sceneBake.preserveGlass}
+              onChange={(e) => onSetPreserveGlass(e.target.checked)}
+              className="h-3.5 w-3.5 shrink-0 accent-[#4772b3]"
+            />
+          </label>
 
-          {sceneBake.isBaked && (
+          {/* Live Real-Time Progress Bar & Cancel Button */}
+          {sceneBake.isBaking ? (
+            <div className="space-y-1.5 rounded-[3px] border border-[#c97e24]/60 bg-[#2a2319] p-2">
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="truncate font-medium text-[#ffd08a]">
+                  {sceneBake.currentStep || 'Baking scene…'}
+                </span>
+                <span className="font-mono-tech shrink-0 text-[#ffd08a]">
+                  {sceneBake.progressPercent}%
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-valuenow={sceneBake.progressPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-[#1a1610]"
+              >
+                <div
+                  className="h-full bg-[#e09b3d] transition-all duration-150"
+                  style={{ width: `${sceneBake.progressPercent}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={onCancelBake}
+                className="flex h-[22px] w-full items-center justify-center gap-1 rounded-[2px] border border-[#6e3a3a] bg-[#3b2222] text-[10px] font-medium text-[#ffb3b3] hover:bg-[#4e2a2a]"
+              >
+                <Square className="h-2.5 w-2.5" aria-hidden="true" />
+                <span>Cancel Bake</span>
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              onClick={() => {
-                onRestoreSceneBake();
-                toast.info('Restored live unbaked materials');
-              }}
-              className="flex h-[24px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#4a4a4a] bg-[#363636] text-[10.5px] text-[#e0e0e0] hover:bg-[#444444]"
+              onClick={() => void onBakeScene(bakeMode, bakeRes, sceneBake.preserveGlass)}
+              className="flex h-[28px] w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#e0a64b]/80 bg-[#c97e24] text-[11px] font-semibold text-white hover:bg-[#d98c2e]"
             >
-              <Undo2 className="h-3 w-3" aria-hidden="true" />
-              <span>Restore Original Materials</span>
+              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{sceneBake.isBaked ? 'Re-Bake Scene Lighting & AO' : 'Bake Scene Lighting & AO'}</span>
             </button>
+          )}
+
+          {/* Non-Destructive Use Baked Materials Toggle + Summary + Discard */}
+          {sceneBake.isBaked && !sceneBake.isBaking && (
+            <div className="space-y-1.5 rounded-[3px] border border-[#3a4d3f] bg-[#202923] p-2">
+              <label className="flex cursor-pointer items-center justify-between text-[11px] font-semibold text-[#e4f7ea]">
+                <span>Use Baked Materials</span>
+                <input
+                  type="checkbox"
+                  checked={sceneBake.useBakedMaterials}
+                  onChange={(e) => onSetUseBakedMaterials(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#3a9c5a]"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                <span className="rounded-[2px] bg-[#2c4433] px-1.5 py-0.5 text-[#8ce8a8]">
+                  {sceneBake.bakedMeshCount} baked
+                </span>
+                {sceneBake.skippedGlassCount > 0 && (
+                  <span className="rounded-[2px] bg-[#24394a] px-1.5 py-0.5 text-[#8ad0ff]">
+                    {sceneBake.skippedGlassCount} glass kept
+                  </span>
+                )}
+                {sceneBake.repackedUvCount > 0 && (
+                  <span className="rounded-[2px] bg-[#3f3723] px-1.5 py-0.5 text-[#f0ce7a]">
+                    {sceneBake.repackedUvCount} UV1 packed
+                  </span>
+                )}
+                {sceneBake.failedMeshCount > 0 && (
+                  <span className="rounded-[2px] bg-[#4a2323] px-1.5 py-0.5 text-[#ff9494]">
+                    {sceneBake.failedMeshCount} errors
+                  </span>
+                )}
+                {sceneBake.lastDurationMs !== null && (
+                  <span className="font-mono-tech ml-auto text-[#8ea896]">
+                    {(sceneBake.lastDurationMs / 1000).toFixed(2)}s
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onRestoreSceneBake();
+                  toast.info('Discarded baked cache & restored original materials');
+                }}
+                className="flex h-[22px] w-full items-center justify-center gap-1.5 rounded-[2px] border border-[#4a4a4a] bg-[#2f2f2f] text-[10px] text-[#dcdcdc] hover:bg-[#3d3d3d]"
+              >
+                <Trash2 className="h-3 w-3 text-[#e07070]" aria-hidden="true" />
+                <span>Discard Bake Cache</span>
+              </button>
+            </div>
+          )}
+
+          {sceneBake.lastError && (
+            <div className="flex items-start gap-1.5 rounded-[3px] border border-[#733535] bg-[#331d1d] p-2 text-[10px] text-[#ffaaaa]">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{sceneBake.lastError}</span>
+            </div>
+          )}
+
+          {/* Expandable Live Bake Console Log */}
+          {sceneBake.logs.length > 0 && (
+            <div className="rounded-[3px] border border-[#343434] bg-[#1e1e1e]">
+              <button
+                type="button"
+                onClick={() => setShowBakeLogs((v) => !v)}
+                className="flex h-[22px] w-full items-center justify-between px-2 text-[10px] font-medium text-[#bdbdbd] hover:text-white"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Terminal className="h-3 w-3 text-[#8ab4f8]" aria-hidden="true" />
+                  <span>Bake Log ({sceneBake.logs.length})</span>
+                </span>
+                <span className="text-[9.5px] text-[#888888]">
+                  {showBakeLogs || sceneBake.failedMeshCount > 0 ? 'Hide' : 'Show'}
+                </span>
+              </button>
+              {(showBakeLogs || sceneBake.failedMeshCount > 0) && (
+                <div
+                  role="log"
+                  aria-label="Bake Console Log"
+                  className="bl-scroll max-h-[140px] space-y-0.5 overflow-y-auto border-t border-[#2d2d2d] p-1.5 font-mono-tech text-[9.5px]"
+                >
+                  {sceneBake.logs.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={cn(
+                        'leading-snug',
+                        entry.level === 'error'
+                          ? 'text-[#ff8a8a]'
+                          : entry.level === 'warn'
+                            ? 'text-[#f0c76b]'
+                            : entry.level === 'success'
+                              ? 'text-[#7be098]'
+                              : 'text-[#b6bcc6]',
+                      )}
+                    >
+                      <span className="text-[#6f747d]">[{entry.time}]</span>{' '}
+                      {entry.meshName && (
+                        <span className="text-[#9ec4ff]">{entry.meshName}: </span>
+                      )}
+                      {entry.message}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           <button

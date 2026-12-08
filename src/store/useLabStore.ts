@@ -122,9 +122,20 @@ export const INITIAL_GI_VOLUME: GIProbeVolumeState = {
 
 export const INITIAL_SCENE_BAKE: SceneBakeState = {
   isBaked: false,
+  useBakedMaterials: true,
+  isBaking: false,
+  progressPercent: 0,
+  currentStep: '',
   mode: 'hybrid-pbr',
   resolution: 1024,
+  preserveGlass: true,
   bakedMeshCount: 0,
+  skippedGlassCount: 0,
+  repackedUvCount: 0,
+  failedMeshCount: 0,
+  lastDurationMs: null,
+  lastError: null,
+  logs: [],
 };
 
 export const INITIAL_RENDER_QUALITY: RenderQualityState = {

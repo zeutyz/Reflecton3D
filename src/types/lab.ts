@@ -72,11 +72,30 @@ export interface GIProbeVolumeState {
 
 export type SceneBakeMode = 'ao-only' | 'hybrid-pbr' | 'full-unlit';
 
+export interface BakeLogEntry {
+  id: string;
+  time: string;
+  level: 'info' | 'warn' | 'error' | 'success';
+  meshName?: string;
+  message: string;
+}
+
 export interface SceneBakeState {
   isBaked: boolean;
+  useBakedMaterials: boolean;
+  isBaking: boolean;
+  progressPercent: number;
+  currentStep: string;
   mode: SceneBakeMode;
   resolution: BakeResolution;
+  preserveGlass: boolean;
   bakedMeshCount: number;
+  skippedGlassCount: number;
+  repackedUvCount: number;
+  failedMeshCount: number;
+  lastDurationMs: number | null;
+  lastError: string | null;
+  logs: BakeLogEntry[];
 }
 
 export type SceneLightKind = 'sun' | 'area' | 'spot' | 'point';
@@ -251,6 +270,8 @@ export interface MaterialInfo {
   name: string;
   type: string;
   isPhysical: boolean;
+  isBaked?: boolean;
+  isGlass?: boolean;
   wasUpgradedToPhysical: boolean;
   hasNormalMap: boolean;
   hasColorMap: boolean;

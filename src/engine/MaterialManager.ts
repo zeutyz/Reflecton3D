@@ -4,6 +4,7 @@ import type {
   MaterialEditableValues,
   MaterialInfo,
 } from '@/types/lab';
+import { isOpticalOrTransparentMaterial } from './MaterialClassifier';
 import { getMaterialPresetById } from './MaterialPresets';
 
 interface TrackedMaterial {
@@ -259,6 +260,22 @@ export class MaterialManager {
     return this.getMaterialInfos();
   }
 
+  public pruneMaterials(uuids: Iterable<string>): MaterialInfo[] {
+    for (const uuid of uuids) {
+      this.tracked.delete(uuid);
+    }
+    return this.getMaterialInfos();
+  }
+
+  public pruneOrphanedBakedMaterials(): MaterialInfo[] {
+    for (const [uuid, entry] of Array.from(this.tracked.entries())) {
+      if (entry.material.userData?.__reflectonBaked && entry.meshes.size === 0) {
+        this.tracked.delete(uuid);
+      }
+    }
+    return this.getMaterialInfos();
+  }
+
   public getMaterialInfos(): MaterialInfo[] {
     const result: MaterialInfo[] = [];
 
@@ -266,6 +283,8 @@ export class MaterialManager {
       const mat = entry.material;
       const std = mat as THREE.MeshStandardMaterial;
       const isPhysical = Boolean((mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial);
+      const isBaked = Boolean(mat.userData?.__reflectonBaked);
+      const isGlass = isOpticalOrTransparentMaterial(mat);
 
       const modifiedKeys = (
         Object.keys(entry.currentValues) as (keyof MaterialEditableValues)[]
@@ -276,6 +295,8 @@ export class MaterialManager {
         name: mat.name?.trim() || `${mat.type}_${mat.id}`,
         type: mat.type,
         isPhysical,
+        isBaked,
+        isGlass,
         wasUpgradedToPhysical: entry.wasUpgradedToPhysical,
         hasNormalMap: Boolean(std.normalMap),
         hasColorMap: Boolean(std.map),

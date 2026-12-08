@@ -408,12 +408,21 @@ export function App() {
               onClearGIProbes={() => engineRef.current?.clearGIProbeVolume()}
               onUpdateRenderQuality={(patch) => engineRef.current?.updateRenderQuality(patch)}
               onRebakeContactShadow={() => engineRef.current?.rebakeContactShadow()}
-              onBakeScene={(mode, res) => {
-                const outcome = engineRef.current?.bakeSceneLighting(mode, res);
-                if (!outcome) return;
-                if (outcome.ok) toast.success(outcome.message);
-                else toast.warning(outcome.message);
+              onBakeScene={async (mode, res, preserveGlass) => {
+                try {
+                  const outcome = await engineRef.current?.bakeSceneLighting(mode, res, {
+                    preserveGlass,
+                  });
+                  if (!outcome) return;
+                  if (outcome.ok) toast.success(outcome.message);
+                  else toast.warning(outcome.message);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : 'Scene bake failed');
+                }
               }}
+              onCancelBake={() => engineRef.current?.cancelSceneBake()}
+              onSetUseBakedMaterials={(enabled) => engineRef.current?.setUseBakedMaterials(enabled)}
+              onSetPreserveGlass={(preserve) => engineRef.current?.setBakePreserveGlass(preserve)}
               onRestoreSceneBake={() => engineRef.current?.restoreSceneFromBake()}
               onOpenExportStudio={() => setExportStudioOpen(true)}
             />
@@ -421,6 +430,7 @@ export function App() {
           materialContent={
             <MaterialInspector
               onSelectMaterial={(uuid) => engineRef.current?.selectMaterial(uuid)}
+              onSetUseBakedMaterials={(enabled) => engineRef.current?.setUseBakedMaterials(enabled)}
               onCreateMaterial={() => {
                 engineRef.current?.createNewMaterial();
                 toast.success('Created new Physical Material slot');

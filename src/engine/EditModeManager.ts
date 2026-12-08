@@ -110,9 +110,19 @@ export class EditModeManager {
 
     // Ensure non-indexed triangle layout so faceIndex maps 1:1 to geometry triangles and groups
     if (mesh.geometry.index) {
-      const expanded = toExpandedTriangles(mesh.geometry);
-      mesh.geometry.dispose();
+      const oldGeo = mesh.geometry;
+      const expanded = toExpandedTriangles(oldGeo);
+      // Only dispose oldGeo if no other sibling mesh in the scene shares it!
+      let sharedCount = 0;
+      this.scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj !== mesh && obj.geometry === oldGeo) {
+          sharedCount += 1;
+        }
+      });
       mesh.geometry = expanded;
+      if (sharedCount === 0) {
+        oldGeo.dispose();
+      }
     }
 
     this.activeMesh = mesh;
@@ -397,9 +407,10 @@ export class EditModeManager {
 
     const visited = new Set<number>(seedFaces);
     const queue = Array.from(seedFaces);
+    let head = 0;
 
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
+    while (head < queue.length) {
+      const curr = queue[head++];
       const neighbors = this.faceAdjacency[curr];
       if (!neighbors) continue;
       neighbors.forEach((n) => {
