@@ -9,7 +9,15 @@ describe('ExportManager & Formatters', () => {
     const exporter = new ExportManager();
     const config = exporter.buildWebsiteConfig({
       assetName: 'product_bottle.glb',
-      lighting: { ...INITIAL_LIGHTING, preset: 'studio-high-contrast', exposure: 1.15, envRotation: 45 },
+      lighting: {
+        ...INITIAL_LIGHTING,
+        preset: 'studio-high-contrast',
+        exposure: 1.15,
+        envRotation: 45,
+        envSaturation: 0.65,
+        envContrast: 1.25,
+        envTint: '#ffe8cc',
+      },
       camera: {
         projection: 'perspective',
         fov: 40,
@@ -22,6 +30,9 @@ describe('ExportManager & Formatters', () => {
     expect(config.schemaVersion).toBe('3.0');
     expect(config.renderer.toneMapping).toBe('ACESFilmic');
     expect(config.renderer.toneMappingExposure).toBe(1.15);
+    expect(config.lighting.envSaturation).toBe(0.65);
+    expect(config.lighting.envContrast).toBe(1.25);
+    expect(config.lighting.envTint).toBe('#ffe8cc');
 
     const snippet = exporter.generateThreeJsSnippet(config);
     expect(snippet).toContain('THREE.ACESFilmicToneMapping');

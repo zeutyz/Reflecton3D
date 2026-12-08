@@ -41,13 +41,16 @@ O **Reflecton3D** resolve o fluxo completo de ponta a ponta:
   - **Linha Tracejada de Direção da Luz**: raio tracejado fino estilo Blender indicando a direção exata de cada `Sun`, `Area` e `Spot` com comprimento configurável (**`Off` / `Short` / `Med` / `Long`**).
   - **Temperatura Física em Kelvin (`1800K–12000K`)** + presets fotográficos (`2700K Warm`, `3200K Tungsten`, `4500K Studio`, `5600K Daylight`, `6500K Neutral`, `9000K Cool`) + Color Picker.
   - **Objetos de Cenário**: `Studio Floor`, `Cyclorama Backdrop` (fundo infinito fotográfico curvo), `Product Pedestal`, **`Bounce Reflector`** (painel rebatedor branco para reflexos em metais), `Cube`, `Sphere` e `Cylinder`.
-- **World Environment IBL + Modo `None (Manual)`**:
+- **World Environment IBL + Filtro de Cor HDR/EXR em Tempo Real**:
   - Opção **`None (Manual)`** (`scene.environment = null`, fundo sólido puro sem luz escondida) para montar 100% da iluminação manualmente.
   - 5 presets procedurais offline (`Studio Soft`, `Studio High Contrast`, `Outdoor`, `Neutral`, `Dark Studio`) + upload de `.hdr` / `.exr`.
-- **Studio Shading & GI**:
-  - **Real Silhouette Contact Shadows**: sombra de contato real por profundidade ortográfica + blur Gaussiano em 2 passadas (silhueta exata de pés/bases retangulares, 0ms/frame após captura, exportável como `contact-shadow.png`).
-  - **Ambient Occlusion (`GTAOPass`)**: oclusão de frestas, portas e gavetas nativa do Three.js.
-  - **GI Bounce Probe (`CubeCamera` + `PMREM` + `LightProbe`)**: captura suas luzes customizadas, Cyclorama e painéis `Bounce Reflector` para gerar reflexões e rebatimento difuso real em metais mesmo com `Environment = None`.
+  - **HDR / Environment Color Filter (GPU `HalfFloatType`)**: ajuste em tempo real de **`Saturation`** (`0%–200%`), **`Contrast`** (`0.5–1.8`) e **`Color Tint`** (`#rrggbb`) sobre qualquer `.hdr`/`.exr` importado ou preset sem estourar os realces lineares HDR (`>1.0`).
+- **Auto-Fit 3D GI Probe Volume Grid & Pre-Bake Simplificado (em Todos os Tiers)**:
+  - **Auto-Fit 3D GI Probe Volume**: analisa automaticamente o volume da cena ou do objeto selecionado e cria uma grade 3D visível de **Irradiance Probes** (`2×2×2`, `3×3×3`, `4×4×4`) com margem ajustável, botão `Calculate GI Probes` e rebatimento indireto real (`PMREM` + `LightProbe` + irradiância trilinear 6-eixos).
+  - **Real Silhouette Contact Shadows & `GTAOPass` Desbloqueados em Todos os Tiers**: disponíveis tanto em `Studio Ultra` quanto em `Standard Web` — sem travar opções essenciais de sombra e oclusão.
+  - **Easy Pre-Bake to Textures em 1 Clique**: aba dedicada **`GI & Bake`** com fluxo guiado em 3 passos (`AO Only`, `PBR + GI & AO` ou `Full Baked Mobile`) usando suas luzes customizadas + rebatimento dos GI Probes direto nas texturas UV do modelo.
+- **Interface Lateral Limpa com Progressive Disclosure (7 Abas)**:
+  - Painel lateral reorganizado em abas dedicadas e objetivas: **`Lights`**, **`World`**, **`GI & Bake`**, **`Material`**, **`Object`**, **`Animation`** e **`Camera & Info`** (unificando diagnóstico de saúde/performance e metadados glTF sem poluição visual).
 
 ### 3. Modo de Edição (`Tab`), Materiais Físicos & Normais
 - **Edit Mode (`Tab`)**: selecione vértices (`1`) ou faces (`2`) com `LMB`, `Shift+LMB`, **Box Select (`B`)**, **Linked (`L`)**, **All (`A`)** e **Invert (`Ctrl+I`)**, e clique em **Assign** para aplicar materiais diferentes em partes específicas do mesmo mesh (`BufferGeometry.groups` compatível com `.glb`).
@@ -87,7 +90,7 @@ O **Reflecton3D** resolve o fluxo completo de ponta a ponta:
 ## Stack Técnica & Desenvolvimento Local
 
 - **Engine 3D**: Pure Imperative **Three.js v0.176** + TypeScript (zero wrappers pesados; `GLTFLoader`, `GLTFExporter`, `DRACOLoader`, `KTX2Loader`, `MeshoptDecoder`, `RectAreaLightUniformsLib`, `TransformControls`, `GTAOPass`, `LightProbeGenerator`, `PMREMGenerator`)
-- **Interface**: **React 19** + **Vite 6** + **Tailwind CSS v4** + **Radix UI** + **Zustand** + **Vitest** (33 testes unitários)
+- **Interface**: **React 19** + **Vite 6** + **Tailwind CSS v4** + **Radix UI** + **Zustand** + **Vitest** (38 testes unitários)
 
 ```bash
 # Instalar dependências (sincroniza decoders locais Draco & Basis/KTX2 em public/decoders/)
@@ -113,7 +116,7 @@ npm run install-desktop
 
 ## Vibe Coding & Desenvolvimento Assistido por IA
 
-Este projeto (**Reflecton3D**) foi inteiramente **vibecodado** de forma iterativa e colaborativa (da fundação v1 até o estúdio completo v6) utilizando **Google Antigravity** com modelos da família **Gemini**, combinando:
+Este projeto (**Reflecton3D**) foi inteiramente **vibecodado** de forma iterativa e colaborativa (da fundação v1 até o estúdio completo v7) utilizando **Google Antigravity** com modelos da família **Gemini**, combinando:
 - Sessões de alinhamento arquitetural e UX guiadas por uso real de produção (armários metálicos, vidros físicos e animações exportadas do Blender);
 - Evolução incremental com **commits semânticos atômicos** na branch `main`;
 - Validação contínua com testes unitários (`Vitest`), build estrito (`tsc --noEmit && vite build`) e auditorias visuais automatizadas em **WebGL/Chromium headless**.

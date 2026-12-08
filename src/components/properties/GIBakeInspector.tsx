@@ -103,11 +103,11 @@ export function GIBakeInspector({
     <div className="space-y-2 p-2">
       {/* STEP 1: Automatic 3D GI Probe Volume */}
       <CollapsibleSection
-        title="1 · Global Illumination Probes"
+        title="1 · GI Probe Volume"
         defaultOpen
         badge={
           giVolume.active ? (
-            <span className="font-mono-tech rounded-[2px] bg-[#4772b3]/30 px-1 text-[9.5px] text-[#9ec4ff]">
+            <span className="font-mono-tech shrink-0 whitespace-nowrap rounded-[2px] bg-[#4772b3]/30 px-1.5 py-0.5 text-[9.5px] leading-none text-[#9ec4ff]">
               {giVolume.probeCount} probes
             </span>
           ) : null
