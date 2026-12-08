@@ -161,16 +161,81 @@ const TONE_MAPPING_MAP: Record<ToneMappingMode, THREE.ToneMapping> = {
   Linear: THREE.LinearToneMapping,
 };
 
+export interface EnvColorGrade {
+  saturation: number;
+  contrast: number;
+  tint: string;
+}
+
+const HDR_GRADE_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+const HDR_GRADE_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uEnvMap;
+  uniform float uSaturation;
+  uniform float uContrast;
+  uniform vec3 uTint;
+  varying vec2 vUv;
+
+  void main() {
+    vec4 texel = texture2D(uEnvMap, vUv);
+    vec3 col = max(texel.rgb, vec3(0.0));
+    // Preserve linear HDR highlights (>1.0) while pivoting contrast smoothly around 0.18 mid-gray
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = max(mix(vec3(luma), col, uSaturation), vec3(0.0));
+    col = max(pow(max(col / 0.18, vec3(0.0)), vec3(uContrast)) * 0.18, vec3(0.0));
+    col *= uTint;
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+export function applyLinearGradeToColor(
+  baseHex: string,
+  intensity: number,
+  grade: EnvColorGrade,
+): THREE.Color {
+  const c = new THREE.Color(baseHex).multiplyScalar(intensity);
+  const tint = new THREE.Color(grade.tint);
+  const luma = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+  let r = Math.max(0, THREE.MathUtils.lerp(luma, c.r, grade.saturation));
+  let g = Math.max(0, THREE.MathUtils.lerp(luma, c.g, grade.saturation));
+  let b = Math.max(0, THREE.MathUtils.lerp(luma, c.b, grade.saturation));
+
+  if (Math.abs(grade.contrast - 1.0) > 0.005) {
+    r = Math.pow(Math.max(r / 0.18, 0), grade.contrast) * 0.18;
+    g = Math.pow(Math.max(g / 0.18, 0), grade.contrast) * 0.18;
+    b = Math.pow(Math.max(b / 0.18, 0), grade.contrast) * 0.18;
+  }
+
+  c.setRGB(r * tint.r, g * tint.g, b * tint.b);
+  return c;
+}
+
+function isNeutralGrade(grade: EnvColorGrade): boolean {
+  return (
+    Math.abs(grade.saturation - 1.0) < 0.005 &&
+    Math.abs(grade.contrast - 1.0) < 0.005 &&
+    grade.tint.toLowerCase() === '#ffffff'
+  );
+}
+
 function addLightPanel(
   envScene: THREE.Scene,
   color: string,
   intensity: number,
   size: [number, number],
   position: [number, number, number],
+  grade: EnvColorGrade,
   lookAt: [number, number, number] = [0, 0, 0],
 ): void {
   const mat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(color).multiplyScalar(intensity),
+    color: applyLinearGradeToColor(color, intensity, grade),
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size[0], size[1]), mat);
@@ -179,7 +244,7 @@ function addLightPanel(
   envScene.add(mesh);
 }
 
-function buildProceduralEnvScene(preset: LightingPresetId): THREE.Scene {
+function buildProceduralEnvScene(preset: LightingPresetId, grade: EnvColorGrade): THREE.Scene {
   const envScene = new THREE.Scene();
 
   // Base enclosing studio sphere
@@ -187,18 +252,18 @@ function buildProceduralEnvScene(preset: LightingPresetId): THREE.Scene {
   let domeMat: THREE.Material;
 
   if (preset === 'outdoor') {
-    // Gradient sky + horizon + ground canvas
+    const gradeHex = (hex: string) => `#${applyLinearGradeToColor(hex, 1, grade).getHexString()}`;
     const canvas = document.createElement('canvas');
     canvas.width = 16;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const grad = ctx.createLinearGradient(0, 0, 0, 256);
-      grad.addColorStop(0.0, '#1e5cb3');
-      grad.addColorStop(0.38, '#7ab4f0');
-      grad.addColorStop(0.5, '#e8f1fb');
-      grad.addColorStop(0.54, '#7d7367');
-      grad.addColorStop(1.0, '#3a342c');
+      grad.addColorStop(0.0, gradeHex('#1e5cb3'));
+      grad.addColorStop(0.38, gradeHex('#7ab4f0'));
+      grad.addColorStop(0.5, gradeHex('#e8f1fb'));
+      grad.addColorStop(0.54, gradeHex('#7d7367'));
+      grad.addColorStop(1.0, gradeHex('#3a342c'));
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 16, 256);
     }
@@ -214,7 +279,7 @@ function buildProceduralEnvScene(preset: LightingPresetId): THREE.Scene {
     };
     const key = preset === 'none' ? 'dark-studio' : preset;
     domeMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(domeColors[key]),
+      color: applyLinearGradeToColor(domeColors[key], 1.0, grade),
       side: THREE.BackSide,
     });
   }
@@ -222,36 +287,34 @@ function buildProceduralEnvScene(preset: LightingPresetId): THREE.Scene {
   envScene.add(new THREE.Mesh(sphereGeo, domeMat));
 
   if (preset === 'studio-soft') {
-    addLightPanel(envScene, '#ffffff', 3.4, [16, 12], [0, 14, 0]);
-    addLightPanel(envScene, '#fff5e6', 2.8, [12, 9], [12, 6, 8]);
-    addLightPanel(envScene, '#d8e8ff', 2.0, [12, 9], [-12, 5, 6]);
-    addLightPanel(envScene, '#ffffff', 2.4, [14, 6], [0, 7, -13]);
-    addLightPanel(envScene, '#686d78', 0.85, [22, 22], [0, -10, 0]);
+    addLightPanel(envScene, '#ffffff', 3.4, [16, 12], [0, 14, 0], grade);
+    addLightPanel(envScene, '#fff5e6', 2.8, [12, 9], [12, 6, 8], grade);
+    addLightPanel(envScene, '#d8e8ff', 2.0, [12, 9], [-12, 5, 6], grade);
+    addLightPanel(envScene, '#ffffff', 2.4, [14, 6], [0, 7, -13], grade);
+    addLightPanel(envScene, '#686d78', 0.85, [22, 22], [0, -10, 0], grade);
   } else if (preset === 'studio-high-contrast') {
-    // High-intensity slim softbox strips ideal for glass caustics & metallic edge highlights
-    addLightPanel(envScene, '#ffffff', 9.0, [2.8, 16], [11, 7, 5]);
-    addLightPanel(envScene, '#e3efff', 7.5, [2.2, 14], [-10, 8, -7]);
-    addLightPanel(envScene, '#ffffff', 6.0, [16, 2.2], [0, 14, 2]);
-    addLightPanel(envScene, '#c2d8ff', 2.6, [6, 3], [-12, 2, 10]);
+    addLightPanel(envScene, '#ffffff', 9.0, [2.8, 16], [11, 7, 5], grade);
+    addLightPanel(envScene, '#e3efff', 7.5, [2.2, 14], [-10, 8, -7], grade);
+    addLightPanel(envScene, '#ffffff', 6.0, [16, 2.2], [0, 14, 2], grade);
+    addLightPanel(envScene, '#c2d8ff', 2.6, [6, 3], [-12, 2, 10], grade);
   } else if (preset === 'outdoor') {
-    // Sun disc + broad bright cloud panels
     const sunMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#fff4d6').multiplyScalar(14.0),
+      color: applyLinearGradeToColor('#fff4d6', 14.0, grade),
     });
     const sun = new THREE.Mesh(new THREE.SphereGeometry(2.1, 20, 20), sunMat);
     sun.position.set(14, 16, 10);
     envScene.add(sun);
-    addLightPanel(envScene, '#d9ecff', 1.8, [18, 10], [-12, 10, -8]);
+    addLightPanel(envScene, '#d9ecff', 1.8, [18, 10], [-12, 10, -8], grade);
   } else if (preset === 'neutral') {
-    addLightPanel(envScene, '#ffffff', 2.2, [16, 16], [0, 14, 0]);
-    addLightPanel(envScene, '#ffffff', 1.8, [14, 10], [14, 4, 8]);
-    addLightPanel(envScene, '#ffffff', 1.6, [14, 10], [-14, 4, 8]);
-    addLightPanel(envScene, '#ffffff', 1.6, [14, 10], [0, 5, -14]);
-    addLightPanel(envScene, '#969696', 0.9, [20, 20], [0, -10, 0]);
+    addLightPanel(envScene, '#ffffff', 2.2, [16, 16], [0, 14, 0], grade);
+    addLightPanel(envScene, '#ffffff', 1.8, [14, 10], [14, 4, 8], grade);
+    addLightPanel(envScene, '#ffffff', 1.6, [14, 10], [-14, 4, 8], grade);
+    addLightPanel(envScene, '#ffffff', 1.6, [14, 10], [0, 5, -14], grade);
+    addLightPanel(envScene, '#969696', 0.9, [20, 20], [0, -10, 0], grade);
   } else if (preset === 'dark-studio') {
-    addLightPanel(envScene, '#ffbe7d', 6.5, [2.5, 13], [11, 5, -8]);
-    addLightPanel(envScene, '#6baeff', 5.8, [2.5, 13], [-12, 6, -4]);
-    addLightPanel(envScene, '#ffffff', 3.6, [12, 2.0], [0, 14, 4]);
+    addLightPanel(envScene, '#ffbe7d', 6.5, [2.5, 13], [11, 5, -8], grade);
+    addLightPanel(envScene, '#6baeff', 5.8, [2.5, 13], [-12, 6, -4], grade);
+    addLightPanel(envScene, '#ffffff', 3.6, [12, 2.0], [0, 14, 4], grade);
   }
 
   return envScene;
@@ -281,9 +344,18 @@ export class LightingManager {
   private readonly hemiLight: THREE.HemisphereLight;
 
   private readonly presetCache = new Map<LightingPresetId, THREE.WebGLRenderTarget>();
+  private gradedPresetRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private rawCustomEquirect: THREE.DataTexture | null = null;
   private customEnvRenderTarget: THREE.WebGLRenderTarget | null = null;
   private activeEnvTexture: THREE.Texture | null = null;
   private externalEnvOverride: THREE.Texture | null = null;
+
+  // Lazy GPU HDR/EXR grading pass resources (preserves HalfFloat >1.0 highlights!)
+  private gradeScene: THREE.Scene | null = null;
+  private gradeCamera: THREE.OrthographicCamera | null = null;
+  private gradeMaterial: THREE.ShaderMaterial | null = null;
+  private gradeQuad: THREE.Mesh | null = null;
+  private gradeTarget: THREE.WebGLRenderTarget | null = null;
 
   private state: LightingState;
 
@@ -338,27 +410,12 @@ export class LightingManager {
       this.customEnvRenderTarget.dispose();
       this.customEnvRenderTarget = null;
     }
-
-    if (presetId === 'none') {
-      // Completely disable World IBL so user can light 100% manually on a solid/transparent backdrop
-      this.activeEnvTexture = null;
-      if (this.state.backgroundMode === 'environment') {
-        this.state.backgroundMode = 'solid';
-      }
-      this.scene.environment = this.externalEnvOverride;
-    } else {
-      // Build & cache PMREM environment texture for instant switching
-      let rt = this.presetCache.get(presetId);
-      if (!rt) {
-        const envScene = buildProceduralEnvScene(presetId);
-        rt = this.pmremGenerator.fromScene(envScene, 0.035);
-        disposeEnvScene(envScene);
-        this.presetCache.set(presetId, rt);
-      }
-
-      this.activeEnvTexture = rt.texture;
-      this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
+    if (this.rawCustomEquirect) {
+      this.rawCustomEquirect.dispose();
+      this.rawCustomEquirect = null;
     }
+
+    this.rebuildEnvironmentPmrem();
 
     this.keyLight.color.set(meta.keyColor);
     this.keyLight.position.set(...meta.keyPosition);
@@ -393,17 +450,14 @@ export class LightingManager {
       }
 
       equirectTexture.mapping = THREE.EquirectangularReflectionMapping;
-      const nextRt = this.pmremGenerator.fromEquirectangular(equirectTexture);
-      equirectTexture.dispose();
 
-      if (this.customEnvRenderTarget) {
-        this.customEnvRenderTarget.dispose();
+      if (this.rawCustomEquirect) {
+        this.rawCustomEquirect.dispose();
       }
-      this.customEnvRenderTarget = nextRt;
-      this.activeEnvTexture = nextRt.texture;
-      this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
+      this.rawCustomEquirect = equirectTexture;
       this.state.customEnvName = file.name;
 
+      this.rebuildEnvironmentPmrem();
       this.applyEnvRotation();
       this.applyRendererAndBackground();
 
@@ -418,11 +472,129 @@ export class LightingManager {
   }
 
   public updateSettings(patch: Partial<LightingState>): LightingState {
+    const gradeChanged =
+      (patch.envSaturation !== undefined &&
+        Math.abs(patch.envSaturation - this.state.envSaturation) > 0.001) ||
+      (patch.envContrast !== undefined &&
+        Math.abs(patch.envContrast - this.state.envContrast) > 0.001) ||
+      (patch.envTint !== undefined && patch.envTint !== this.state.envTint);
+
     this.state = { ...this.state, ...patch };
+    if (gradeChanged) {
+      this.rebuildEnvironmentPmrem();
+    }
     this.applyLightIntensities();
     this.applyEnvRotation();
     this.applyRendererAndBackground();
     return this.getState();
+  }
+
+  private getCurrentGrade(): EnvColorGrade {
+    return {
+      saturation: this.state.envSaturation ?? 1.0,
+      contrast: this.state.envContrast ?? 1.0,
+      tint: this.state.envTint ?? '#ffffff',
+    };
+  }
+
+  private runHdrGradePass(sourceTex: THREE.Texture, grade: EnvColorGrade): THREE.Texture {
+    const w = 1024;
+    const h = 512;
+    if (!this.gradeTarget) {
+      this.gradeTarget = new THREE.WebGLRenderTarget(w, h, {
+        type: THREE.HalfFloatType,
+        format: THREE.RGBAFormat,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        generateMipmaps: false,
+      });
+      this.gradeTarget.texture.mapping = THREE.EquirectangularReflectionMapping;
+      this.gradeScene = new THREE.Scene();
+      this.gradeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      this.gradeMaterial = new THREE.ShaderMaterial({
+        vertexShader: HDR_GRADE_VERTEX,
+        fragmentShader: HDR_GRADE_FRAGMENT,
+        uniforms: {
+          uEnvMap: { value: null },
+          uSaturation: { value: 1.0 },
+          uContrast: { value: 1.0 },
+          uTint: { value: new THREE.Color('#ffffff') },
+        },
+        depthTest: false,
+        depthWrite: false,
+      });
+      this.gradeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.gradeMaterial);
+      this.gradeScene.add(this.gradeQuad);
+    }
+
+    this.gradeMaterial!.uniforms.uEnvMap.value = sourceTex;
+    this.gradeMaterial!.uniforms.uSaturation.value = grade.saturation;
+    this.gradeMaterial!.uniforms.uContrast.value = grade.contrast;
+    (this.gradeMaterial!.uniforms.uTint.value as THREE.Color).set(grade.tint);
+
+    const prevTarget = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(this.gradeTarget);
+      this.renderer.clear(true, false, false);
+      this.renderer.render(this.gradeScene!, this.gradeCamera!);
+    } finally {
+      this.renderer.setRenderTarget(prevTarget);
+    }
+
+    return this.gradeTarget.texture;
+  }
+
+  private rebuildEnvironmentPmrem(): void {
+    const grade = this.getCurrentGrade();
+
+    // Case 1: Custom uploaded .HDR / .EXR environment
+    if (this.rawCustomEquirect) {
+      const gradedSource = isNeutralGrade(grade)
+        ? this.rawCustomEquirect
+        : this.runHdrGradePass(this.rawCustomEquirect, grade);
+
+      const nextRt = this.pmremGenerator.fromEquirectangular(gradedSource);
+      if (this.customEnvRenderTarget) {
+        this.customEnvRenderTarget.dispose();
+      }
+      this.customEnvRenderTarget = nextRt;
+      this.activeEnvTexture = nextRt.texture;
+      this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
+      return;
+    }
+
+    // Case 2: None (Manual Lighting Only)
+    if (this.state.preset === 'none') {
+      this.activeEnvTexture = null;
+      if (this.state.backgroundMode === 'environment') {
+        this.state.backgroundMode = 'solid';
+      }
+      this.scene.environment = this.externalEnvOverride;
+      return;
+    }
+
+    // Case 3: Built-in Procedural Studio Preset (cached if neutral, graded live if filtered!)
+    if (isNeutralGrade(grade)) {
+      let rt = this.presetCache.get(this.state.preset);
+      if (!rt) {
+        const envScene = buildProceduralEnvScene(this.state.preset, grade);
+        rt = this.pmremGenerator.fromScene(envScene, 0.035);
+        disposeEnvScene(envScene);
+        this.presetCache.set(this.state.preset, rt);
+      }
+      this.activeEnvTexture = rt.texture;
+    } else {
+      const envScene = buildProceduralEnvScene(this.state.preset, grade);
+      const nextGraded = this.pmremGenerator.fromScene(envScene, 0.035);
+      disposeEnvScene(envScene);
+      if (this.gradedPresetRenderTarget) {
+        this.gradedPresetRenderTarget.dispose();
+      }
+      this.gradedPresetRenderTarget = nextGraded;
+      this.activeEnvTexture = nextGraded.texture;
+    }
+
+    this.scene.environment = this.externalEnvOverride ?? this.activeEnvTexture;
   }
 
   public setBackgroundMode(mode: BackgroundMode): LightingState {
@@ -487,9 +659,29 @@ export class LightingManager {
   public dispose(): void {
     this.presetCache.forEach((rt) => rt.dispose());
     this.presetCache.clear();
+    if (this.gradedPresetRenderTarget) {
+      this.gradedPresetRenderTarget.dispose();
+      this.gradedPresetRenderTarget = null;
+    }
     if (this.customEnvRenderTarget) {
       this.customEnvRenderTarget.dispose();
       this.customEnvRenderTarget = null;
+    }
+    if (this.rawCustomEquirect) {
+      this.rawCustomEquirect.dispose();
+      this.rawCustomEquirect = null;
+    }
+    if (this.gradeTarget) {
+      this.gradeTarget.dispose();
+      this.gradeTarget = null;
+    }
+    if (this.gradeMaterial) {
+      this.gradeMaterial.dispose();
+      this.gradeMaterial = null;
+    }
+    if (this.gradeQuad) {
+      this.gradeQuad.geometry.dispose();
+      this.gradeQuad = null;
     }
     this.pmremGenerator.dispose();
     this.scene.remove(this.lightRigGroup);

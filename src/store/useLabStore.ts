@@ -4,12 +4,14 @@ import type {
   DiagnosticsRuntimeTelemetry,
   DiagnosticsStaticReport,
   EditModeState,
+  GIProbeVolumeState,
   LightingState,
   MaterialInfo,
   MeshDataInfo,
   ModalTransformState,
   PropertiesTabId,
   RenderQualityState,
+  SceneBakeState,
   SceneLightInfo,
   SceneNodeInfo,
   ScenePrimitiveInfo,
@@ -36,6 +38,8 @@ export interface LabStoreState {
   // Lighting & environment
   lighting: LightingState;
   renderQuality: RenderQualityState;
+  giVolume: GIProbeVolumeState;
+  sceneBake: SceneBakeState;
 
   // Viewport
   viewport: ViewportSettings;
@@ -76,6 +80,8 @@ export interface LabStoreState {
   setComparingOriginal: (comparing: boolean) => void;
   setLighting: (patch: Partial<LightingState>) => void;
   setRenderQuality: (patch: Partial<RenderQualityState>) => void;
+  setGIVolume: (patch: Partial<GIProbeVolumeState>) => void;
+  setSceneBake: (patch: Partial<SceneBakeState>) => void;
   setViewport: (patch: Partial<ViewportSettings>) => void;
   setActivePropertiesTab: (tab: PropertiesTabId) => void;
   setShowRightDock: (show: boolean) => void;
@@ -94,8 +100,30 @@ export const INITIAL_LIGHTING: LightingState = {
   exposure: 1.0,
   toneMapping: 'ACESFilmic',
   envRotation: 0,
+  envSaturation: 1.0,
+  envContrast: 1.0,
+  envTint: '#ffffff',
   backgroundMode: 'environment',
   backgroundColor: '#1d1d1d',
+};
+
+export const INITIAL_GI_VOLUME: GIProbeVolumeState = {
+  active: false,
+  visible: true,
+  density: [3, 3, 3],
+  margin: 0.35,
+  bounceIntensity: 1.0,
+  probeCount: 0,
+  isBaked: false,
+  boundsCenter: [0, 0.8, 0],
+  boundsSize: [2, 2, 2],
+};
+
+export const INITIAL_SCENE_BAKE: SceneBakeState = {
+  isBaked: false,
+  mode: 'hybrid-pbr',
+  resolution: 1024,
+  bakedMeshCount: 0,
 };
 
 export const INITIAL_RENDER_QUALITY: RenderQualityState = {
@@ -197,6 +225,8 @@ export const useLabStore = create<LabStoreState>((set) => ({
 
   lighting: INITIAL_LIGHTING,
   renderQuality: INITIAL_RENDER_QUALITY,
+  giVolume: INITIAL_GI_VOLUME,
+  sceneBake: INITIAL_SCENE_BAKE,
   viewport: INITIAL_VIEWPORT,
   activePropertiesTab: 'world',
   showRightDock: true,
@@ -249,6 +279,8 @@ export const useLabStore = create<LabStoreState>((set) => ({
   setLighting: (patch) => set((state) => ({ lighting: { ...state.lighting, ...patch } })),
   setRenderQuality: (patch) =>
     set((state) => ({ renderQuality: { ...state.renderQuality, ...patch } })),
+  setGIVolume: (patch) => set((state) => ({ giVolume: { ...state.giVolume, ...patch } })),
+  setSceneBake: (patch) => set((state) => ({ sceneBake: { ...state.sceneBake, ...patch } })),
   setViewport: (patch) => set((state) => ({ viewport: { ...state.viewport, ...patch } })),
   setActivePropertiesTab: (activePropertiesTab) => set({ activePropertiesTab }),
   setShowRightDock: (showRightDock) => set({ showRightDock }),

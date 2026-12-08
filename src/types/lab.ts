@@ -46,7 +46,37 @@ export type CameraViewPreset = 'front' | 'back' | 'right' | 'left' | 'top' | 'bo
 
 export type LoopMode = 'repeat' | 'once' | 'pingpong';
 
-export type PropertiesTabId = 'world' | 'material' | 'mesh' | 'animation' | 'camera' | 'diagnostics';
+export type PropertiesTabId =
+  | 'lights'
+  | 'world'
+  | 'gi'
+  | 'material'
+  | 'object'
+  | 'mesh'
+  | 'animation'
+  | 'camera'
+  | 'diagnostics';
+
+export interface GIProbeVolumeState {
+  active: boolean;
+  visible: boolean;
+  density: [number, number, number];
+  margin: number;
+  bounceIntensity: number;
+  probeCount: number;
+  isBaked: boolean;
+  boundsCenter: [number, number, number];
+  boundsSize: [number, number, number];
+}
+
+export type SceneBakeMode = 'ao-only' | 'hybrid-pbr' | 'full-unlit';
+
+export interface SceneBakeState {
+  isBaked: boolean;
+  mode: SceneBakeMode;
+  resolution: BakeResolution;
+  bakedMeshCount: number;
+}
 
 export type SceneLightKind = 'sun' | 'area' | 'spot' | 'point';
 
@@ -251,6 +281,9 @@ export interface LightingState {
   exposure: number; // 0.1..3
   toneMapping: ToneMappingMode;
   envRotation: number; // 0..360 degrees
+  envSaturation: number; // 0..2 (1 = original, 0 = grayscale neutral)
+  envContrast: number; // 0.5..1.8 (1 = original)
+  envTint: string; // #rrggbb color filter
   backgroundMode: BackgroundMode;
   backgroundColor: string; // #rrggbb
 }
