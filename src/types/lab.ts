@@ -61,7 +61,20 @@ export type ScenePrimitiveKind =
 
 export type TransformMode = 'off' | 'translate' | 'rotate' | 'scale';
 
-export type TransformSpace = 'world' | 'local';
+export type TransformSpace = 'global' | 'local' | 'normal';
+
+export type LightBeamLength = 'off' | 'short' | 'medium' | 'long';
+
+export type ModalAxisConstraint = 'none' | 'x' | 'y' | 'z' | 'yz' | 'xz' | 'xy';
+
+export interface ModalTransformState {
+  active: boolean;
+  mode: 'translate' | 'rotate' | 'scale';
+  axisLock: ModalAxisConstraint;
+  orientation: TransformSpace;
+  numericInput: string;
+  readout: string;
+}
 
 export interface TransformSnapshot {
   position: [number, number, number];
@@ -249,6 +262,9 @@ export interface ViewportSettings {
   showStatsOverlay: boolean;
   showSelectionOverlay: boolean;
   showLightHelpers: boolean;
+  showCursor: boolean;
+  cursorPosition: [number, number, number];
+  lightBeamLength: LightBeamLength;
   selectionOpacity: number; // 0..0.6 (default 0.12 - near transparent)
   transformMode: TransformMode;
   transformSpace: TransformSpace;

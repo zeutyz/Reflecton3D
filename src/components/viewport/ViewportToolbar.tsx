@@ -31,6 +31,7 @@ import type {
   ScenePrimitiveKind,
   ShadingMode,
   TransformMode,
+  TransformSpace,
 } from '@/types/lab';
 import { ToolbarButton } from '@/components/blender/ToolbarButton';
 import { PropertyScrubber } from '@/components/blender/PropertyScrubber';
@@ -43,6 +44,8 @@ export interface ViewportToolbarProps {
   onAddLight: (kind: SceneLightKind) => void;
   onAddPrimitive: (kind: ScenePrimitiveKind) => void;
   onSetTransformMode: (mode: TransformMode) => void;
+  onSetTransformSpace: (space: TransformSpace) => void;
+  onResetCursor3D: () => void;
   onToggleLightHelpers: () => void;
   onToggleEditMode: () => void;
   onSetEditSelectionMode: (mode: EditSelectionMode) => void;
@@ -69,6 +72,8 @@ export function ViewportToolbar({
   onAddLight,
   onAddPrimitive,
   onSetTransformMode,
+  onSetTransformSpace,
+  onResetCursor3D,
   onToggleLightHelpers,
   onToggleEditMode,
   onSetEditSelectionMode,
@@ -238,6 +243,35 @@ export function ViewportToolbar({
                 <Scale3D className="h-3 w-3" aria-hidden="true" />
               </ToolbarButton>
             </div>
+
+            {/* Blender Transform Orientation (Global / Local / Normal) */}
+            <select
+              aria-label="Transform Orientation (Global / Local / Normal)"
+              title="Transform Orientation: Global, Local, or Normal"
+              value={viewport.transformSpace}
+              onChange={(e) => onSetTransformSpace(e.target.value as TransformSpace)}
+              className="h-[22px] rounded-[3px] border border-[#464646] bg-[#303030] px-1.5 text-[10.5px] font-medium text-[#e0e0e0] outline-none hover:border-[#6a95db] hover:bg-[#3a3a3a]"
+            >
+              <option value="global" className="bg-[#282828]">
+                Global
+              </option>
+              <option value="local" className="bg-[#282828]">
+                Local
+              </option>
+              <option value="normal" className="bg-[#282828]">
+                Normal
+              </option>
+            </select>
+
+            {/* 3D Cursor Reset Button (Shift+RMB to place, Shift+C to reset) */}
+            <ToolbarButton
+              label={`3D Cursor (${viewport.cursorPosition[0].toFixed(1)}, ${viewport.cursorPosition[1].toFixed(1)}, ${viewport.cursorPosition[2].toFixed(1)}) — Shift+RMB to Place · Click or Shift+C to Reset`}
+              onClick={onResetCursor3D}
+              className="min-h-[22px] px-1.5 text-[10px]"
+            >
+              <Crosshair className="h-3 w-3 text-[#ff6666]" aria-hidden="true" />
+              <span className="hidden lg:inline">Cursor</span>
+            </ToolbarButton>
 
             {assetName && (
               <span

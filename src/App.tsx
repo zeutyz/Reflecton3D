@@ -10,6 +10,7 @@ import { ViewportToolbar } from '@/components/viewport/ViewportToolbar';
 import { ViewportStatsOverlay } from '@/components/viewport/ViewportStatsOverlay';
 import { NavigationGizmo } from '@/components/viewport/NavigationGizmo';
 import { BoxSelectOverlay } from '@/components/viewport/BoxSelectOverlay';
+import { ModalTransformHud } from '@/components/viewport/ModalTransformHud';
 import { OutlinerPanel } from '@/components/outliner/OutlinerPanel';
 import { PropertiesPanel } from '@/components/properties/PropertiesPanel';
 import { MaterialInspector } from '@/components/properties/MaterialInspector';
@@ -55,12 +56,23 @@ export function App() {
 
     const detachHotkeys = attachBlenderHotkeys({
       isEditModeActive: () => useLabStore.getState().editMode.active,
+      isModalTransformActive: () => engine.isModalTransformActive(),
+      handleModalKeyDown: (e) => engine.handleModalKeyDown(e),
       onToggleEditMode: () => {
         const res = engine.toggleEditMode();
         if (!res.ok && res.message) toast.warning(res.message);
       },
       onOpenAddMenu: () => setAddMenuOpen(true),
-      onSetTransformMode: (mode) => engine.setTransformMode(mode),
+      onStartModalTransform: (mode) => {
+        const ok = engine.startModalTransform(mode);
+        if (!ok) {
+          toast.info('Select an object or light first to Move (G), Rotate (R), or Scale (S)');
+        }
+      },
+      onResetCursor3D: () => {
+        engine.resetCursor3D();
+        toast.info('3D Cursor reset to World Origin (0, 0, 0)');
+      },
       onDuplicateSelected: () => {
         const res = engine.duplicateSelectedObject();
         if (res.ok) toast.success(res.message);
@@ -256,6 +268,11 @@ export function App() {
               if (name) toast.success(`Added ${name}`);
             }}
             onSetTransformMode={(mode) => engineRef.current?.setTransformMode(mode)}
+            onSetTransformSpace={(space) => engineRef.current?.setTransformSpace(space)}
+            onResetCursor3D={() => {
+              engineRef.current?.resetCursor3D();
+              toast.info('3D Cursor reset to World Origin (0, 0, 0)');
+            }}
             onToggleLightHelpers={() =>
               engineRef.current?.setShowLightHelpers(
                 !useLabStore.getState().viewport.showLightHelpers,
@@ -325,6 +342,7 @@ export function App() {
           />
 
           <ViewportStatsOverlay />
+          <ModalTransformHud />
 
           <BoxSelectOverlay
             active={boxSelectActive}
@@ -441,6 +459,7 @@ export function App() {
               onUpdateLight={(uuid, patch) => engineRef.current?.updateSceneLight(uuid, patch)}
               onUpdateTransform={(patch) => engineRef.current?.updateSelectedTransform(patch)}
               onSetTransformSpace={(space) => engineRef.current?.setTransformSpace(space)}
+              onSetLightBeamLength={(len) => engineRef.current?.setLightBeamLength(len)}
               onDuplicateSelected={() => {
                 const res = engineRef.current?.duplicateSelectedObject();
                 if (res?.ok) toast.success(res.message);

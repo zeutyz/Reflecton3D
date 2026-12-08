@@ -21,20 +21,21 @@ export function StatusBar() {
     : navigationMode === 'blender'
       ? [
           ['Shift+A', 'Add'],
-          ['G/R/S', 'Transform'],
+          ['Shift+RMB', '3D Cursor'],
+          ['G/R/S', 'Move/Rot/Scale'],
+          ['X/Y/Z', 'Axis Lock'],
           ['Tab', 'Edit'],
-          ['LMB', 'Select'],
-          ['MMB / Alt+LMB', 'Orbit'],
-          ['Shift+MMB', 'Pan'],
+          ['MMB', 'Orbit'],
           ['F', 'Frame'],
           ['Space', 'Play'],
         ]
       : [
           ['Shift+A', 'Add'],
-          ['G/R/S', 'Transform'],
+          ['Shift+RMB', '3D Cursor'],
+          ['G/R/S', 'Move/Rot/Scale'],
+          ['X/Y/Z', 'Axis Lock'],
           ['Tab', 'Edit'],
           ['LMB', 'Orbit / Select'],
-          ['RMB', 'Pan'],
           ['F', 'Frame'],
           ['Space', 'Play'],
         ];

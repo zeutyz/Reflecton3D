@@ -10,7 +10,7 @@ export class TransformController {
   private readonly helperRoot: THREE.Object3D;
 
   private mode: TransformMode = 'translate';
-  private space: TransformSpace = 'world';
+  private space: TransformSpace = 'global';
   private attachedObject: THREE.Object3D | null = null;
   private dragging = false;
   private lastDragEndTime = 0;
@@ -91,7 +91,7 @@ export class TransformController {
 
   public setSpace(space: TransformSpace): void {
     this.space = space;
-    this.controls.setSpace(space);
+    this.controls.setSpace(space === 'global' ? 'world' : 'local');
   }
 
   public getMode(): TransformMode {

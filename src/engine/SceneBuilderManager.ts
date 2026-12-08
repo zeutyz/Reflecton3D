@@ -3,6 +3,7 @@ import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLigh
 import { RectAreaLightHelper } from 'three/examples/jsm/helpers/RectAreaLightHelper.js';
 import { kelvinToHex } from '@/utils/kelvin';
 import type {
+  LightBeamLength,
   SceneLightInfo,
   SceneLightKind,
   ScenePrimitiveInfo,
@@ -10,12 +11,22 @@ import type {
   TransformSnapshot,
 } from '@/types/lab';
 
+const BEAM_LENGTH_METERS: Record<LightBeamLength, number> = {
+  off: 0,
+  short: 1.8,
+  medium: 4.2,
+  long: 8.5,
+};
+
 let rectAreaLibInitialized = false;
 
 interface ManagedLightRecord {
   kind: SceneLightKind;
   light: THREE.Light;
   helper: THREE.Object3D;
+  beamGroup: THREE.Group | null;
+  beamLine: THREE.Line | null;
+  beamDot: THREE.Mesh | null;
   pickProxy: THREE.Mesh;
   kelvin: number;
   useKelvin: boolean;
@@ -147,7 +158,16 @@ export class SceneBuilderManager {
   private lights = new Map<string, ManagedLightRecord>();
   private primitives = new Map<string, ManagedPrimitiveRecord>();
   private showLightHelpers = true;
+  private lightBeamLength: LightBeamLength = 'medium';
   private counters: Record<string, number> = {};
+
+  private readonly beamDotGeo = new THREE.SphereGeometry(0.045, 10, 8);
+  private readonly beamDotMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#f7d87c'),
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
 
   private readonly proxyMaterial = new THREE.MeshBasicMaterial({
     color: new THREE.Color('#ffbe55'),
@@ -186,12 +206,53 @@ export class SceneBuilderManager {
     return `${prefix}_${String(n).padStart(2, '0')}`;
   }
 
-  public addLight(kind: SceneLightKind, config?: Partial<SceneLightInfo>): SceneLightInfo {
+  private createLightBeam(colorHex: string): {
+    beamGroup: THREE.Group;
+    beamLine: THREE.Line;
+    beamDot: THREE.Mesh;
+  } {
+    const len = BEAM_LENGTH_METERS[this.lightBeamLength] || 4.2;
+    const geo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0, -len),
+    ]);
+    const mat = new THREE.LineDashedMaterial({
+      color: new THREE.Color(colorHex).lerp(new THREE.Color('#ffe082'), 0.45),
+      dashSize: 0.14,
+      gapSize: 0.1,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.computeLineDistances();
+
+    const dot = new THREE.Mesh(this.beamDotGeo, this.beamDotMat);
+    dot.position.set(0, 0, -len);
+
+    const beamGroup = new THREE.Group();
+    beamGroup.name = '__LightDirectionBeam';
+    beamGroup.add(line, dot);
+    return { beamGroup, beamLine: line, beamDot: dot };
+  }
+
+  public addLight(
+    kind: SceneLightKind,
+    config?: Partial<SceneLightInfo>,
+    spawnOrigin?: [number, number, number],
+  ): SceneLightInfo {
     const defaultKelvin = config?.kelvin ?? 5600;
     const useKelvin = config?.useKelvin ?? true;
     const hex = useKelvin ? kelvinToHex(defaultKelvin) : (config?.color ?? '#ffffff');
     const shadowMapSize = config?.shadowMapSize ?? 1024;
     const shadowFrustum = config?.shadowFrustum ?? 6;
+
+    // Blender 3D Cursor spawn: if cursor was moved off origin, spawn light directly at cursor!
+    const cursorMoved =
+      spawnOrigin !== undefined &&
+      Math.hypot(spawnOrigin[0], spawnOrigin[1], spawnOrigin[2]) > 0.001;
+    const resolvePos = (fallback: [number, number, number]): [number, number, number] =>
+      config?.position ?? (cursorMoved && spawnOrigin ? spawnOrigin : fallback);
 
     let light: THREE.Light;
     let helper: THREE.Object3D;
@@ -200,7 +261,7 @@ export class SceneBuilderManager {
     if (kind === 'sun') {
       const sun = new THREE.DirectionalLight(hex, config?.intensity ?? 2.4);
       sun.name = config?.name || this.nextName('Sun_Light');
-      sun.position.set(...(config?.position ?? [4.5, 7.0, 4.0]));
+      sun.position.set(...resolvePos([4.5, 7.0, 4.0]));
       // Attach target as child along local -Z so rotating the light aims it just like Blender!
       sun.add(sun.target);
       sun.target.position.set(0, 0, -4);
@@ -229,7 +290,7 @@ export class SceneBuilderManager {
       const height = config?.height ?? 2.0;
       const area = new THREE.RectAreaLight(hex, config?.intensity ?? 5.0, width, height);
       area.name = config?.name || this.nextName('Area_Softbox');
-      area.position.set(...(config?.position ?? [-3.4, 2.8, 3.0]));
+      area.position.set(...resolvePos([-3.4, 2.8, 3.0]));
       if (config?.rotationDeg) {
         applyTransformSnapshot(area, { rotationDeg: config.rotationDeg });
       } else {
@@ -249,7 +310,7 @@ export class SceneBuilderManager {
         config?.decay ?? 2,
       );
       spot.name = config?.name || this.nextName('Spot_Light');
-      spot.position.set(...(config?.position ?? [3.4, 5.2, 2.6]));
+      spot.position.set(...resolvePos([3.4, 5.2, 2.6]));
       spot.add(spot.target);
       spot.target.position.set(0, 0, -4);
       if (config?.rotationDeg) {
@@ -274,7 +335,7 @@ export class SceneBuilderManager {
         config?.decay ?? 2,
       );
       point.name = config?.name || this.nextName('Point_Light');
-      point.position.set(...(config?.position ?? [2.5, 2.8, 2.2]));
+      point.position.set(...resolvePos([2.5, 2.8, 2.2]));
       point.castShadow = config?.castShadow ?? true;
       point.shadow.mapSize.set(shadowMapSize, shadowMapSize);
       point.shadow.bias = config?.shadowBias ?? -0.0005;
@@ -295,6 +356,18 @@ export class SceneBuilderManager {
     pickProxy.userData.proxyTargetUuid = light.uuid;
     pickProxy.visible = this.showLightHelpers && light.visible;
 
+    // Blender-style thin dashed light direction ray (Sun, Area Softbox, Spot)
+    let beamGroup: THREE.Group | null = null;
+    let beamLine: THREE.Line | null = null;
+    let beamDot: THREE.Mesh | null = null;
+    if (kind === 'sun' || kind === 'area' || kind === 'spot') {
+      const createdBeam = this.createLightBeam(hex);
+      beamGroup = createdBeam.beamGroup;
+      beamLine = createdBeam.beamLine;
+      beamDot = createdBeam.beamDot;
+      this.helpersGroup.add(beamGroup);
+    }
+
     this.userLightsGroup.add(light);
     this.helpersGroup.add(helper);
     this.pickProxiesGroup.add(pickProxy);
@@ -303,6 +376,9 @@ export class SceneBuilderManager {
       kind,
       light,
       helper,
+      beamGroup,
+      beamLine,
+      beamDot,
       pickProxy,
       kelvin: defaultKelvin,
       useKelvin,
@@ -403,6 +479,7 @@ export class SceneBuilderManager {
   public addPrimitive(
     kind: ScenePrimitiveKind,
     config?: Partial<ScenePrimitiveInfo>,
+    spawnOrigin?: [number, number, number],
   ): { info: ScenePrimitiveInfo; mesh: THREE.Mesh } {
     let geo: THREE.BufferGeometry;
     let defaultName: string;
@@ -488,8 +565,15 @@ export class SceneBuilderManager {
     mesh.userData.sceneBuilderPrimitive = true;
     mesh.userData.primitiveKind = kind;
 
+    // Blender 3D Cursor spawn: if cursor was moved off origin, spawn directly at cursor!
+    const cursorMoved =
+      spawnOrigin !== undefined &&
+      Math.hypot(spawnOrigin[0], spawnOrigin[1], spawnOrigin[2]) > 0.001;
+    const spawnPos: [number, number, number] =
+      config?.position ?? (cursorMoved && spawnOrigin ? spawnOrigin : defaultPos);
+
     applyTransformSnapshot(mesh, {
-      position: config?.position ?? defaultPos,
+      position: spawnPos,
       rotationDeg: config?.rotationDeg ?? defaultRotDeg,
       scale: config?.scale ?? [1, 1, 1],
     });
@@ -531,6 +615,13 @@ export class SceneBuilderManager {
     if (lightRec) {
       this.userLightsGroup.remove(lightRec.light);
       this.helpersGroup.remove(lightRec.helper);
+      if (lightRec.beamGroup) {
+        this.helpersGroup.remove(lightRec.beamGroup);
+      }
+      if (lightRec.beamLine) {
+        lightRec.beamLine.geometry.dispose();
+        (lightRec.beamLine.material as THREE.Material).dispose();
+      }
       this.pickProxiesGroup.remove(lightRec.pickProxy);
       if ('dispose' in lightRec.helper && typeof (lightRec.helper as { dispose?: () => void }).dispose === 'function') {
         (lightRec.helper as { dispose: () => void }).dispose();
@@ -602,7 +693,33 @@ export class SceneBuilderManager {
     this.syncHelpers();
   }
 
+  public setLightBeamLength(length: LightBeamLength): void {
+    this.lightBeamLength = length;
+    const meters = BEAM_LENGTH_METERS[length];
+
+    this.lights.forEach((rec) => {
+      if (!rec.beamGroup || !rec.beamLine || !rec.beamDot) return;
+      if (meters <= 0) {
+        rec.beamGroup.visible = false;
+        return;
+      }
+
+      const posAttr = rec.beamLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      posAttr.setXYZ(1, 0, 0, -meters);
+      posAttr.needsUpdate = true;
+      rec.beamLine.computeLineDistances();
+      rec.beamDot.position.set(0, 0, -meters);
+    });
+
+    this.syncHelpers();
+  }
+
+  public getLightBeamLength(): LightBeamLength {
+    return this.lightBeamLength;
+  }
+
   public syncHelpers(): void {
+    const showBeams = this.lightBeamLength !== 'off';
     this.lights.forEach((rec) => {
       rec.light.updateMatrixWorld(true);
       rec.helper.visible = this.showLightHelpers && rec.light.visible;
@@ -610,6 +727,14 @@ export class SceneBuilderManager {
 
       rec.pickProxy.position.copy(rec.light.position);
       rec.pickProxy.quaternion.copy(rec.light.quaternion);
+
+      if (rec.beamGroup && rec.beamLine) {
+        rec.beamGroup.visible = this.showLightHelpers && rec.light.visible && showBeams;
+        rec.beamGroup.position.copy(rec.light.position);
+        rec.beamGroup.quaternion.copy(rec.light.quaternion);
+        const beamMat = rec.beamLine.material as THREE.LineDashedMaterial;
+        beamMat.color.copy(rec.light.color).lerp(new THREE.Color('#ffe082'), 0.45);
+      }
 
       if (
         rec.helper instanceof THREE.DirectionalLightHelper ||
@@ -711,6 +836,8 @@ export class SceneBuilderManager {
   public dispose(): void {
     this.clearAll();
     this.proxyMaterial.dispose();
+    this.beamDotGeo.dispose();
+    this.beamDotMat.dispose();
     this.scene.remove(this.userSceneRoot, this.helpersGroup, this.pickProxiesGroup);
   }
 }

@@ -18,6 +18,7 @@ import { LIGHTING_PRESETS } from '@/engine/LightingManager';
 import { KELVIN_PRESETS } from '@/utils/kelvin';
 import type {
   BackgroundMode,
+  LightBeamLength,
   LightingPresetId,
   RenderQualityState,
   RenderTier,
@@ -38,6 +39,7 @@ export interface LightingInspectorProps {
   onUpdateLight: (uuid: string, patch: Partial<SceneLightInfo>) => void;
   onUpdateTransform: (patch: Partial<TransformSnapshot>) => void;
   onSetTransformSpace: (space: TransformSpace) => void;
+  onSetLightBeamLength: (length: LightBeamLength) => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
   onSelectPreset: (preset: LightingPresetId) => void;
@@ -88,6 +90,7 @@ export function LightingInspector({
   onUpdateLight,
   onUpdateTransform,
   onSetTransformSpace,
+  onSetLightBeamLength,
   onDuplicateSelected,
   onDeleteSelected,
   onSelectPreset,
@@ -106,6 +109,7 @@ export function LightingInspector({
   const selectedObjectUuid = useLabStore((s) => s.selectedObjectUuid);
   const selectedTransform = useLabStore((s) => s.selectedTransform);
   const transformSpace = useLabStore((s) => s.viewport.transformSpace);
+  const lightBeamLength = useLabStore((s) => s.viewport.lightBeamLength);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -183,6 +187,40 @@ export function LightingInspector({
                 className="h-3.5 w-3.5 accent-[#4772b3]"
               />
             </label>
+          </div>
+
+          {/* Configurable Blender-style Dashed Light Direction Line */}
+          <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#3a3a3a] bg-[#242424] px-2 py-1">
+            <span className="text-[10px] text-[#c8c8c8]">Direction Ray</span>
+            <div
+              role="group"
+              aria-label="Light Direction Dashed Ray Length"
+              className="grid grid-cols-4 gap-0.5 rounded-[2px] bg-[#1a1a1a] p-0.5"
+            >
+              {(
+                [
+                  ['off', 'Off'],
+                  ['short', 'Short'],
+                  ['medium', 'Med'],
+                  ['long', 'Long'],
+                ] as const
+              ).map(([len, label]) => (
+                <button
+                  key={len}
+                  type="button"
+                  aria-pressed={lightBeamLength === len}
+                  onClick={() => onSetLightBeamLength(len)}
+                  className={cn(
+                    'h-[17px] rounded-[2px] px-1.5 text-[9.5px] font-medium transition-colors',
+                    lightBeamLength === len
+                      ? 'bg-[#4772b3] text-white'
+                      : 'text-[#9e9e9e] hover:text-white',
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Added Lights List */}
@@ -506,10 +544,16 @@ export function LightingInspector({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() =>
-                  onSetTransformSpace(transformSpace === 'world' ? 'local' : 'world')
-                }
-                title="Toggle Transform Gizmo Space (World / Local)"
+                onClick={() => {
+                  const next: TransformSpace =
+                    transformSpace === 'global'
+                      ? 'local'
+                      : transformSpace === 'local'
+                        ? 'normal'
+                        : 'global';
+                  onSetTransformSpace(next);
+                }}
+                title="Cycle Transform Orientation (Global / Local / Normal)"
                 className="rounded-[2px] border border-[#454545] bg-[#363636] px-1.5 py-0.5 text-[9.5px] uppercase text-[#c8c8c8] hover:bg-[#444444]"
               >
                 {transformSpace}

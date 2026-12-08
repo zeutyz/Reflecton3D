@@ -1,10 +1,13 @@
-import type { CameraViewPreset, EditSelectionMode, TransformMode } from '@/types/lab';
+import type { CameraViewPreset, EditSelectionMode } from '@/types/lab';
 
 export interface HotkeyHandlers {
   isEditModeActive: () => boolean;
+  isModalTransformActive: () => boolean;
+  handleModalKeyDown: (e: KeyboardEvent) => boolean;
   onToggleEditMode: () => void;
   onOpenAddMenu: () => void;
-  onSetTransformMode: (mode: TransformMode) => void;
+  onStartModalTransform: (mode: 'translate' | 'rotate' | 'scale') => void;
+  onResetCursor3D: () => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
   onSetEditSelectionMode: (mode: EditSelectionMode) => void;
@@ -36,6 +39,11 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (isEditableTarget(e.target)) return;
 
+    // Active Blender modal transform (G / R / S) has top priority for X/Y/Z, Shift+Axis, digits, Enter, Esc!
+    if (handlers.isModalTransformActive()) {
+      if (handlers.handleModalKeyDown(e)) return;
+    }
+
     const key = e.key.toLowerCase();
     const editing = handlers.isEditModeActive();
 
@@ -51,11 +59,16 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
       return;
     }
 
-    // Object Mode Blender Scene Builder shortcuts (Shift+A Add, G/R/S Transform, Shift+D Duplicate, X/Del Delete)
+    // Object Mode Blender shortcuts (Shift+A Add, Shift+C Reset 3D Cursor, G/R/S Modal Transform, Shift+D Duplicate, X/Del Delete)
     if (!editing) {
       if (key === 'a' && e.shiftKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         handlers.onOpenAddMenu();
+        return;
+      }
+      if (key === 'c' && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handlers.onResetCursor3D();
         return;
       }
       if (key === 'd' && e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -65,17 +78,17 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
       }
       if (key === 'g' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        handlers.onSetTransformMode('translate');
+        handlers.onStartModalTransform('translate');
         return;
       }
       if (key === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        handlers.onSetTransformMode('rotate');
+        handlers.onStartModalTransform('rotate');
         return;
       }
       if (key === 's' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        handlers.onSetTransformMode('scale');
+        handlers.onStartModalTransform('scale');
         return;
       }
       if ((key === 'x' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey) {

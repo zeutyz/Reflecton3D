@@ -17,6 +17,8 @@ import {
   extractTransformSnapshot,
 } from './SceneBuilderManager';
 import { TransformController } from './TransformController';
+import { Cursor3DManager } from './Cursor3DManager';
+import { ModalTransformController } from './ModalTransformController';
 import { collectStaticDiagnostics, RuntimeTelemetryTracker } from './DiagnosticsCollector';
 import { ExportManager, slugifyAssetName, triggerDownload } from './ExportManager';
 import { BundleExporter, type BundleExportResult } from './BundleExporter';
@@ -30,6 +32,7 @@ import type {
   CameraViewPreset,
   EditSelectionMode,
   GltfMetadata,
+  LightBeamLength,
   LightingPresetId,
   LightingState,
   LoopMode,
@@ -65,6 +68,8 @@ export class PreviewEngine {
   private readonly bounceProbe: SceneBounceProbe;
   private readonly sceneBuilder: SceneBuilderManager;
   private readonly transformController: TransformController;
+  private readonly cursor3D: Cursor3DManager;
+  private readonly modalTransform: ModalTransformController;
   private readonly textureBaker = new TextureBaker();
   private readonly telemetryTracker = new RuntimeTelemetryTracker();
   private readonly exportManager = new ExportManager();
@@ -100,6 +105,9 @@ export class PreviewEngine {
 
   private readonly onCanvasPointerDownBound: (e: PointerEvent) => void;
   private readonly onCanvasPointerUpBound: (e: PointerEvent) => void;
+  private readonly onWindowPointerMoveBound: (e: PointerEvent) => void;
+  private readonly onCanvasContextMenuBound: (e: MouseEvent) => void;
+  private suppressNextContextMenu = false;
 
   constructor(container: HTMLElement) {
     const width = Math.max(container.clientWidth, 1);
@@ -163,6 +171,36 @@ export class PreviewEngine {
       }
     });
 
+    // Blender 3D Cursor & Blender-faithful Modal Transform (G / R / S)
+    this.cursor3D = new Cursor3DManager(this.scene);
+    this.modalTransform = new ModalTransformController(this.scene, this.renderer.domElement);
+    this.modalTransform.setCallbacks({
+      onStateChange: (state) => {
+        useLabStore.getState().setModalTransform(state);
+      },
+      onTransformUpdate: (obj) => {
+        this.sceneBuilder.syncHelpers();
+        const store = useLabStore.getState();
+        store.setSelectedTransform(extractTransformSnapshot(obj));
+        if ((obj as THREE.Light).isLight || this.sceneBuilder.isUserManaged(obj.uuid)) {
+          store.setSceneElements(
+            this.sceneBuilder.getLightInfos(),
+            this.sceneBuilder.getPrimitiveInfos(),
+          );
+        }
+      },
+      onEnd: (confirmed, obj) => {
+        this.cameraRig.controls.enabled = true;
+        // Restore gizmo cleanly on the selected object
+        if (this.transformController.getMode() !== 'off') {
+          this.transformController.attach(obj);
+        }
+        if (confirmed && this.assetRoot && (obj === this.assetRoot || this.assetRoot.getObjectByProperty('uuid', obj.uuid))) {
+          this.renderPipeline.rebakeContactShadow();
+        }
+      },
+    });
+
     this.animationManager.setOnFinished(() => {
       useLabStore.getState().setAnimation(this.animationManager.getState());
     });
@@ -185,8 +223,53 @@ export class PreviewEngine {
     this.helpersGroup.add(this.gridHelper, this.axesHelper);
     this.scene.add(this.helpersGroup);
 
-    // LMB Click-to-Select Picking (with 4px drag threshold so orbit never misfires selection)
+    // Track mouse position continuously for Blender-style immediate G/R/S modal transforms
+    this.onWindowPointerMoveBound = (e: PointerEvent) => {
+      this.modalTransform.trackPointer(e.clientX, e.clientY);
+    };
+    window.addEventListener('pointermove', this.onWindowPointerMoveBound);
+
+    this.onCanvasContextMenuBound = (e: MouseEvent) => {
+      if (this.suppressNextContextMenu || e.shiftKey || this.modalTransform.isActive()) {
+        e.preventDefault();
+        this.suppressNextContextMenu = false;
+      }
+    };
+    this.renderer.domElement.addEventListener('contextmenu', this.onCanvasContextMenuBound);
+
+    // LMB Click-to-Select Picking + Shift+RMB 3D Cursor Placement + Modal LMB Confirm / RMB Cancel
     this.onCanvasPointerDownBound = (e: PointerEvent) => {
+      // Active Blender modal transform: LMB confirms, RMB cancels!
+      if (this.modalTransform.isActive()) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.button === 0) {
+          this.modalTransform.confirm();
+        } else if (e.button === 2) {
+          this.suppressNextContextMenu = true;
+          this.modalTransform.cancel();
+        }
+        this.pointerDownPos = null;
+        return;
+      }
+
+      // Blender Shift + Right-Click -> Place 3D Cursor at surface or floor plane!
+      if (e.button === 2 && e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.suppressNextContextMenu = true;
+        const pos = this.cursor3D.placeAtClientPoint(
+          e.clientX,
+          e.clientY,
+          this.renderer.domElement,
+          this.cameraRig.activeCamera,
+          [this.assetRoot, this.sceneBuilder.userPrimitivesGroup],
+        );
+        useLabStore.getState().setViewport({ cursorPosition: pos });
+        this.pointerDownPos = null;
+        return;
+      }
+
       if (e.button === 0 && !e.altKey) {
         this.pointerDownPos = { x: e.clientX, y: e.clientY };
       } else {
@@ -534,6 +617,7 @@ export class PreviewEngine {
         this.helpersGroup,
         this.sceneBuilder.getHelpersGroup(),
         this.transformController.getHelperRoot(),
+        this.cursor3D.root,
         this.renderPipeline.contactShadows.group,
       ],
       lights: this.sceneBuilder.getLightInfos(),
@@ -555,7 +639,7 @@ export class PreviewEngine {
 
   // --- Blender Scene Builder (Shift+A Lights & Primitives) + TransformControls ---
   public addSceneLight(kind: SceneLightKind): SceneLightInfo {
-    const info = this.sceneBuilder.addLight(kind);
+    const info = this.sceneBuilder.addLight(kind, undefined, this.cursor3D.getSnapshot());
     this.syncSceneBuilderState();
     this.selectObject(info.uuid);
     useLabStore.getState().setActivePropertiesTab('world');
@@ -577,7 +661,11 @@ export class PreviewEngine {
   }
 
   public addScenePrimitive(kind: ScenePrimitiveKind): string {
-    const { info, mesh } = this.sceneBuilder.addPrimitive(kind);
+    const { info, mesh } = this.sceneBuilder.addPrimitive(
+      kind,
+      undefined,
+      this.cursor3D.getSnapshot(),
+    );
     this.meshGeometryManager.registerMesh(mesh);
     const mats = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
     useLabStore.getState().setMaterials(mats);
@@ -650,6 +738,56 @@ export class PreviewEngine {
   public setTransformMode(mode: TransformMode): void {
     this.transformController.setMode(mode);
     useLabStore.getState().setViewport({ transformMode: mode });
+  }
+
+  public startModalTransform(mode: 'translate' | 'rotate' | 'scale'): boolean {
+    const store = useLabStore.getState();
+    const uuid = store.selectedObjectUuid;
+    let target = this.selectionManager.getObjectByUuid(uuid);
+    // If nothing explicitly selected, fall back cleanly to the loaded assetRoot if present
+    if (!target && this.assetRoot) {
+      target = this.assetRoot;
+    }
+    if (!target) return false;
+
+    const started = this.modalTransform.start({
+      mode,
+      target,
+      camera: this.cameraRig.activeCamera,
+      orientation: store.viewport.transformSpace,
+      fallbackNormal: this.cursor3D.getSurfaceNormal(),
+    });
+    if (started) {
+      this.cameraRig.controls.enabled = false;
+      this.transformController.detach();
+      this.transformController.setMode(mode);
+      store.setViewport({ transformMode: mode });
+    }
+    return started;
+  }
+
+  public isModalTransformActive(): boolean {
+    return this.modalTransform.isActive();
+  }
+
+  public handleModalKeyDown(e: KeyboardEvent): boolean {
+    return this.modalTransform.handleKeyDown(e);
+  }
+
+  public resetCursor3D(): [number, number, number] {
+    const pos = this.cursor3D.reset();
+    useLabStore.getState().setViewport({ cursorPosition: pos });
+    return pos;
+  }
+
+  public setShowCursor(visible: boolean): void {
+    this.cursor3D.setVisible(visible);
+    useLabStore.getState().setViewport({ showCursor: visible });
+  }
+
+  public setLightBeamLength(length: LightBeamLength): void {
+    this.sceneBuilder.setLightBeamLength(length);
+    useLabStore.getState().setViewport({ lightBeamLength: length });
   }
 
   public setTransformSpace(space: TransformSpace): void {
@@ -1285,6 +1423,7 @@ export class PreviewEngine {
 
       this.selectionManager.updateOverlayTransform();
       this.editModeManager.syncTransform();
+      this.cursor3D.updateForCamera(this.cameraRig.activeCamera);
 
       // Accumulate exact draw calls across passes (including EffectComposer) once per frame
       this.renderer.info.autoReset = false;
@@ -1321,10 +1460,14 @@ export class PreviewEngine {
       this.rafId = null;
     }
     this.resizeObserver.disconnect();
+    window.removeEventListener('pointermove', this.onWindowPointerMoveBound);
+    this.renderer.domElement.removeEventListener('contextmenu', this.onCanvasContextMenuBound);
     this.renderer.domElement.removeEventListener('pointerdown', this.onCanvasPointerDownBound);
     this.renderer.domElement.removeEventListener('pointerup', this.onCanvasPointerUpBound);
 
     this.animationManager.dispose();
+    this.modalTransform.dispose();
+    this.cursor3D.dispose();
     this.transformController.dispose();
     this.sceneBuilder.dispose();
     this.bounceProbe.dispose();

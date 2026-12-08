@@ -34,8 +34,13 @@ const PRESET_IDS: LightingPresetId[] = [
 ];
 
 const SHORTCUTS: [string, string][] = [
-  ['Shift + A', 'Add Light or Staging Object'],
-  ['G / R / S', 'Move / Rotate / Scale Gizmo'],
+  ['Shift + A', 'Add Light or Staging Object at 3D Cursor'],
+  ['Shift + RMB', 'Place 3D Cursor on Surface / Ground'],
+  ['Shift + C', 'Reset 3D Cursor to World Origin'],
+  ['G / R / S', 'Blender Modal Move / Rotate / Scale'],
+  ['X / Y / Z (Modal)', 'Lock Axis (2× Tap: Global ↔ Local)'],
+  ['Shift + X/Y/Z (Modal)', 'Exclude Axis (Plane Lock)'],
+  ['LMB / RMB (Modal)', 'Confirm / Cancel Transform'],
   ['Shift + D / X', 'Duplicate / Delete Light or Object'],
   ['Tab', 'Toggle Object Mode / Edit Mode'],
   ['1 / 2 (Edit)', 'Vertex Select / Face Select'],
@@ -93,7 +98,7 @@ export function TopHeader({
             <Box className="h-3.5 w-3.5 stroke-[2.4]" aria-hidden="true" />
           </span>
           <span className="text-[11.5px] font-bold tracking-wide text-[#f0f0f0]">
-            PREVIEW LAB
+            REFLECTON 3D
           </span>
           <span className="font-mono-tech hidden rounded-[2px] border border-[#444444] bg-[#202020] px-1 text-[9.5px] text-[#9a9a9a] sm:inline">
             Three.js

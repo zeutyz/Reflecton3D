@@ -7,6 +7,7 @@ import type {
   LightingState,
   MaterialInfo,
   MeshDataInfo,
+  ModalTransformState,
   PropertiesTabId,
   RenderQualityState,
   SceneLightInfo,
@@ -25,6 +26,7 @@ export interface LabStoreState {
   selectedMaterialUuid: string | null;
   selectedMeshData: MeshDataInfo | null;
   selectedTransform: TransformSnapshot | null;
+  modalTransform: ModalTransformState;
   sceneLights: SceneLightInfo[];
   scenePrimitives: ScenePrimitiveInfo[];
   editMode: EditModeState;
@@ -67,6 +69,7 @@ export interface LabStoreState {
   ) => void;
   setSelectedMeshData: (meshData: MeshDataInfo | null) => void;
   setSelectedTransform: (transform: TransformSnapshot | null) => void;
+  setModalTransform: (modal: ModalTransformState) => void;
   setSceneElements: (lights: SceneLightInfo[], primitives: ScenePrimitiveInfo[]) => void;
   setEditMode: (patch: Partial<EditModeState>) => void;
   setSelectedMaterialUuid: (materialUuid: string | null) => void;
@@ -120,13 +123,25 @@ export const INITIAL_VIEWPORT: ViewportSettings = {
   showStatsOverlay: true,
   showSelectionOverlay: true,
   showLightHelpers: true,
+  showCursor: true,
+  cursorPosition: [0, 0, 0],
+  lightBeamLength: 'medium',
   selectionOpacity: 0.12,
   transformMode: 'translate',
-  transformSpace: 'world',
+  transformSpace: 'global',
   navigationMode: 'blender',
   projection: 'perspective',
   fov: 45,
   isFullscreen: false,
+};
+
+export const INITIAL_MODAL_TRANSFORM: ModalTransformState = {
+  active: false,
+  mode: 'translate',
+  axisLock: 'none',
+  orientation: 'global',
+  numericInput: '',
+  readout: '',
 };
 
 export const INITIAL_ANIMATION: AnimationState = {
@@ -173,6 +188,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
   selectedMaterialUuid: null,
   selectedMeshData: null,
   selectedTransform: null,
+  modalTransform: INITIAL_MODAL_TRANSFORM,
   sceneLights: [],
   scenePrimitives: [],
   editMode: INITIAL_EDIT_MODE,
@@ -225,6 +241,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
     })),
   setSelectedMeshData: (selectedMeshData) => set({ selectedMeshData }),
   setSelectedTransform: (selectedTransform) => set({ selectedTransform }),
+  setModalTransform: (modalTransform) => set({ modalTransform }),
   setSceneElements: (sceneLights, scenePrimitives) => set({ sceneLights, scenePrimitives }),
   setEditMode: (patch) => set((state) => ({ editMode: { ...state.editMode, ...patch } })),
   setSelectedMaterialUuid: (selectedMaterialUuid) => set({ selectedMaterialUuid }),
