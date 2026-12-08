@@ -12,6 +12,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "app": "node scripts/launch-app.mjs",
+    "parity-site": "vite --config apps/website-parity-tester/vite.config.ts",
+    "build:parity-site": "vite build --config apps/website-parity-tester/vite.config.ts",
+    "mcp": "node mcp-server/index.mjs",
+    "verify:mcp": "node mcp-server/verify-mcp.mjs",
     "install-desktop": "bash scripts/install-desktop.sh",
     "sync-decoders": "node scripts/sync-decoders.mjs",
     "postinstall": "node scripts/sync-decoders.mjs"

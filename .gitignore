@@ -9,6 +9,7 @@ pnpm-debug.log*
 # Dependencies & Build
 node_modules
 dist
+dist-parity-site
 dist-ssr
 *.local
 .vite
