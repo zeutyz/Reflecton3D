@@ -27,7 +27,7 @@ export function ModalTransformHud() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none absolute top-9 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-[4px] border border-[#5a84c4]/80 bg-[#1e2128]/95 px-2.5 py-1 text-[11px] text-[#f0f0f0] shadow-xl backdrop-blur-[4px]"
+      className="pointer-events-none absolute top-9 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-[4px] border border-[#5a84c4]/80 bg-[#1e2128]/95 px-2.5 py-1 text-[11px] text-[#f0f0f0] shadow-xl backdrop-blur-[4px]"
     >
       <span className="font-semibold text-[#89b8ff]">{modeLabel}</span>
 

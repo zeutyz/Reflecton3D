@@ -129,19 +129,23 @@ export class ModalTransformController {
     this.guideGroup.visible = false;
 
     const makeGuide = (color: string): THREE.Line => {
-      const geo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-45, 0, 0),
-        new THREE.Vector3(45, 0, 0),
-      ]);
+      const pts: THREE.Vector3[] = [];
+      const steps = 24;
+      const halfLen = 18;
+      for (let i = 0; i <= steps; i++) {
+        pts.push(new THREE.Vector3(-halfLen + (i / steps) * halfLen * 2, 0, 0));
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = new THREE.LineBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
         depthTest: false,
         depthWrite: false,
       });
       const line = new THREE.Line(geo, mat);
       line.renderOrder = 995;
+      line.frustumCulled = false;
       line.visible = false;
       return line;
     };
@@ -476,21 +480,15 @@ export class ModalTransformController {
     if (!this.active || this.axisLock === 'none') return;
 
     const basis = this.getCurrentBasis();
+    this.guideGroup.position.copy(this.initialWorldPos);
+    const unitX = new THREE.Vector3(1, 0, 0);
     const setLineAxis = (line: THREE.Line, axis: THREE.Vector3) => {
-      const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute;
-      pos.setXYZ(
-        0,
-        this.initialWorldPos.x - axis.x * 45,
-        this.initialWorldPos.y - axis.y * 45,
-        this.initialWorldPos.z - axis.z * 45,
-      );
-      pos.setXYZ(
-        1,
-        this.initialWorldPos.x + axis.x * 45,
-        this.initialWorldPos.y + axis.y * 45,
-        this.initialWorldPos.z + axis.z * 45,
-      );
-      pos.needsUpdate = true;
+      const dir = axis.clone().normalize();
+      if (dir.x < -0.9999 && Math.abs(dir.y) < 1e-4 && Math.abs(dir.z) < 1e-4) {
+        line.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+      } else {
+        line.quaternion.setFromUnitVectors(unitX, dir);
+      }
       line.visible = true;
     };
 

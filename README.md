@@ -1,81 +1,125 @@
-# Three.js Preview Lab
+# Reflecton3D
 
-A local, browser-based 3D asset inspection, material tuning, animation validation, and website parity studio built with an imperative **Three.js + TypeScript** engine and a **React + Vite** workspace modeled faithfully after **Blender 4.x**.
+> **Three.js Look-Dev Studio, PBR Material Inspector, Blender-Faithful Scene Builder & Multi-Tier Web Asset Exporter**
 
-Designed for the production pipeline:
-1. **Blender** — Modeling, PBR/Physical materials, rigging, animation, export `.glb`
-2. **Preview Lab** — Inspect, test animations, tune materials/lighting non-destructively, validate performance & glTF metadata
-3. **Website** — Ship the approved `.glb` + exact Three.js renderer/camera/lighting parity config
+**Reflecton3D** é um estúdio local de pré-visualização, inspeção, iluminação e otimização de assets 3D rodando diretamente no **Three.js** — construído com ergonomia fiel ao **Blender 4.x** para eliminar o abismo entre o que você vê no Blender e o que realmente aparece no seu website em produção.
 
 ---
 
-## Key Features
+## Objetivo da Ferramenta
 
-### 1. 3D Viewport & Blender-Style Ergonomics
-- **Drag-and-drop** `.glb` and `.gltf` files (including multi-file `.gltf` + `.bin` + external textures) as well as custom `.hdr` / `.exr` environments — processed 100% locally in the browser.
-- **Offline Decoders**: Bundled `DRACOLoader`, `KTX2Loader` (Basis Universal), and `MeshoptDecoder` served locally from `public/decoders/`.
-- **Blender Navigation & Authoring** (with smart Trackpad fallback & 1-click Orbit Mode toggle):
-  - `LMB Click` — Raycast object, light, & material selection with subtle translucent tint (`Shift+Alt+Z` Show Overlays toggle + live opacity slider)
-  - `MMB` / `Alt + LMB` — Orbit · `Shift + MMB` — Pan · `Scroll` — Zoom
-  - `Shift + A` — **Blender-Style Add Menu** to spawn Studio Lights (`Sun`, `Area Softbox`, `Spot`, `Point`) and Staging Objects (`Studio Floor`, `Cyclorama Backdrop`, `Product Pedestal`, `Cube`, `Sphere`, `Cylinder`)
-  - `G` (Move) · `R` (Rotate) · `S` (Scale) — Official `THREE.TransformControls` 3D viewport gizmo (`World` / `Local` space), plus `Shift + D` Duplicate & `X` / `Del` Delete
-  - Interactive **3D Axis Navigation Gizmo** (`+X/-X/+Y/-Y/+Z/-Z`)
-  - Shortcuts: `1/3/7` (+ `Ctrl` for opposite views), `5` (Perspective/Orthographic), `F` / `.` (Frame Selected), `Home` (Frame All), `Z` (Cycle Rendered / Solid Clay / Wireframe), `H` / `Alt+H` (Hide / Unhide All), `Space` (Play/Pause).
-- **Clean Startup & Overlays**: Launches cleanly into an empty studio (with optional 1-click `Demo Rig`), Floor Grid, World Axes, Light Helpers toggle, Viewport Statistics HUD, Transparent / Solid / Environment backgrounds, and Fullscreen mode.
+Modelos `.glb` / `.gltf` quase nunca ficam idênticos no navegador quando saem do Blender (materiais metálicos sem rebatimento, vidros físicos descalibrados, sombras artificiais, animações fundidas em um único clip ou cenas sem paridade de luz e câmera).
 
-### 2. Blender Edit Mode (`Tab`) & Multi-Material Assign
-- Switch between **Object Mode** and **Edit Mode** (`Tab`) on any mesh.
-- Select specific **Vertices (`1`)** or **Faces (`2`)** using `LMB`, `Shift + LMB`, **Box Select (`B`)**, **Select Linked Island (`L`)**, **Select All (`A`)**, and **Invert (`Ctrl + I`)**.
-- Create new Physical material slots (`+ New`) and click **Assign** to apply a material to the selected object (Object Mode) or strictly to the selected vertices/faces (Edit Mode), cleanly rebuilding multi-material `BufferGeometry.groups` exported natively into `.glb`.
+O **Reflecton3D** resolve o fluxo completo de ponta a ponta:
 
-### 3. Mesh Normals Smoothing & GPU UV Texture Pre-Baker
-- Dedicated **Mesh / Object Data** tab (green triangle icon): **Shade Flat**, **Shade Smooth**, and **Auto Smooth by Angle (`0°–180°`)** with non-destructive Reset to original GLB geometry.
-- **In-Browser UV Texture Pre-Baker**: Bakes current studio lighting, IBL reflections, and material response onto a `512px` / `1024px` / `2048px` UV texture (with automatic UV seam dilation & fallback UV generation), projected live on the mesh (`Unlit Baked` or `Lit Hybrid PBR`), downloadable as PNG, and exportable inside `.glb` to guarantee visual fidelity even on basic web renderers.
-
-### 4. Ultra-Realistic Physical Materials & 12 Pro Presets
-- Full `MeshPhysicalMaterial` glTF 2.0 KHR optical stack: `Base Color`, `Metalness`, `Roughness`, `Normal Scale`, `Opacity`, `EnvMap Reflection`, `Double-Sided Thin Glass`, `Transmission`, `IOR`, `Thickness`, `Dispersion (Prism)`, `Attenuation Color & Distance`, `Specular Intensity/Tint`, `Reflectivity`, `Clearcoat`, `Translucent Sheen`, `Iridescence`, `Anisotropy`, and `Emissive`.
-- **12 One-Click Studio Presets**: Crystal Clear Glass, Frosted Translucent, Smoked Tinted Crystal, Diamond Dispersion, Thin Transparent Acrylic, Mirror Chrome, Anisotropic Brushed Steel, Glossy Metallic Paint, Glossy Studio Ceramic, Translucent Jade/Wax, Iridescent Optical Pearl, and Emissive Studio Neon.
-- **Studio Ultra Render Pipeline & Web Target Tier Simulator**: Switch instantly between **Studio Ultra** (High-Res Transmission + `UnrealBloomPass` + Ground Contact Shadow), **Standard Web**, and **Basic / Baked** tiers.
-- Non-destructive **Compare Original**, Reset, binary `.glb` export (`GLTFExporter`), Material Diff JSON, and Website Parity Three.js snippet export.
-
-### 5. Master Scene Timeline & Animation Dope Sheet
-- **Default Master Scene Timeline (`All Animations`)**: Like Blender, all embedded clips run synchronized on a unified master timeline by default (starting **paused at `0.00s`**), with instant switching to any individual clip.
-- **Dedicated Animation Tab (Dope Sheet & NLA)**: Inspect every animated object track with active motion ranges, **Solo** / **Mute** / **Jump** controls, NLA simultaneous clip layering, and 1-click **Split by Object** for merged Blender exports.
-- Play / Pause / Stop, Loop modes (`Repeat`, `Once`, `PingPong`), Speed presets (`0.25x`, `0.5x`, `1x`, `2x`), draggable playhead ruler, duration & estimated FPS/frame readout.
-
-### 6. Scene Creation, Studio Lighting, GI & Export Studio (v3.0)
-- **World Environment IBL & `None (Manual)` Mode**: Choose **None (Manual)** (`scene.environment = null`, pure solid/transparent background with zero hidden fill) for 100% manual studio lighting, 5 offline procedural `PMREMGenerator` studio presets (**Studio Soft**, **Studio High Contrast**, **Outdoor**, **Neutral**, **Dark Studio**), or custom `.hdr` / `.exr` upload.
-- **Performant Studio Lights & Bounce Reflectors**: Add `Sun` (`DirectionalLight`), `Area Softbox` (`RectAreaLight` via `RectAreaLightUniformsLib`), `Spot`, `Point`, and photographic **`Bounce Reflector`** cards with physical **Kelvin color temperature (`1800K–12000K`)**, game-engine per-light **`Cast Shadow` toggles (ON by default)**, and Shadow Map resolution (`512/1024/2048`).
-- **Studio Shading & GI (Real-Time, Lightweight)**:
-  - **Real Silhouette Contact Shadows**: Official Three.js orthographic bottom-up depth blur capturing the exact footprint of rectangular cabinets/legs (0% per-frame cost once baked, exportable as `contact-shadow.png`).
-  - **Ambient Occlusion (`GTAOPass`)**: Native Ground Truth Ambient Occlusion for crisp crevice depth on doors, drawers, and hinges.
-  - **On-Demand GI Bounce Probe (`CubeCamera` + `PMREM` + `LightProbe`)**: Captures your custom lights, Cyclorama, and Bounce Reflectors to deliver authentic metallic reflections and diffuse light bounce even when World IBL is `None`.
-- **Centralized Export Studio (Multi-Quality `.ZIP` Bundle + `README.md`)**:
-  - One-click **Web Bundle (`.ZIP`)** exporting **`High`** (full PBR/Physical), **`Mid`** (`≤1024px` + Smart Baked Ambient Occlusion), and **`Low`** (`≤512px` + Full Pre-Baked Lighting & Bounce) tiers together with `contact-shadow.png`, `scene-config.json` (v3.0, re-importable), `setup-threejs.js` (auto-tier loader), and a complete `README.md` integration guide.
-
-### 7. Quick Diagnostics & glTF Metadata
-- Live Viewport HUD & Diagnostics panel: Triangles, Vertices, Objects, Meshes, Materials, Textures, Animations, File Size, FPS, Frame Time, Draw Calls, Estimated Texture GPU Memory (VRAM), glTF extensions/generator metadata, and Web Readiness budget checks.
+1. **Blender** — Modelagem, UV, rigging, animações e exportação `.glb` / `.gltf`
+2. **Reflecton3D** — Inspecionar malha, suavização (`Auto Smooth`), materiais físicos, animações (Timeline Geral + Dope Sheet), montar estúdio de luzes/refletores com `Shift+A`, `3D Cursor` e transformações modais (`G`/`R`/`S`), ativar `GTAO`, `GI Bounce Probe` e `Real Contact Shadows`
+3. **Website (Produção)** — Exportar com 1 clique no **Export Studio** um pacote `.ZIP` completo contendo tiers otimizados (**High**, **Mid** com Smart AO Baked e **Low** com Lighting Pre-Baked), `contact-shadow.png`, `scene-config.json` v3.0, `setup-threejs.js` e `README.md` pronto para colar no site
 
 ---
 
-## Development
+## Principais Funcionalidades
+
+### 1. Viewport 3D com Ergonomia Fiel ao Blender
+- **Drag & Drop 100% Local**: arraste `.glb`, `.gltf` (com `.bin` e texturas externas) ou mapas `.hdr` / `.exr` direto na viewport — tudo processado localmente no navegador com decoders offline (`DRACOLoader`, `KTX2Loader / Basis`, `MeshoptDecoder`).
+- **Blender 3D Cursor**:
+  - `Shift + Botão Direito (RMB)` posiciona o **3D Cursor** sobre a superfície exata de qualquer objeto ou no plano do chão (`y = 0`).
+  - `Shift + C` (ou botão **Cursor** no topo) reseta o 3D Cursor para `(0, 0, 0)`.
+  - Novos objetos e luzes nascem automaticamente na origem do **3D Cursor**.
+- **Transformações Modais Estilo Blender (`G` / `R` / `S`)**:
+  - Pressione **`G`** (Mover), **`R`** (Rotacionar) ou **`S`** (Escalar) para transformar imediatamente com o mouse.
+  - **`X` / `Y` / `Z`**: trava no eixo com linhas-guia coloridas em 3D (`Vermelho X`, `Verde Y`, `Azul Z`). Aperte a mesma tecla duas vezes (`X → X`) para alternar **Global ↔ Local**.
+  - **`Shift + X / Y / Z`**: exclui o eixo (trava no plano perpendicular, ex.: `Shift+Y` desliza no chão `XZ`).
+  - **Digitação numérica direta**: digite valores exatos durante a transformação (ex.: `G → Y → 1.5 → Enter` ou `R → Z → 45 → Enter`).
+  - **`LMB` / `Enter`** confirma · **`RMB` / `Esc`** cancela e restaura o transform original.
+- **Orientação de Transformação (`Global` / `Local` / `Normal`)**: alterne a orientação por objeto direto na barra da viewport ou no inspector.
+- **Navegação & Overlays**: `MMB` / `Alt+LMB` Orbit, `Shift+MMB` Pan, `Scroll` Zoom, **3D Axis Gizmo**, `1/3/7` vistas ortográficas, `5` Persp/Ortho, `Z` Shading (`Rendered / Solid / Wireframe`), `Shift+Alt+Z` toggle de marcações de seleção com opacidade configurável (`0.12` padrão).
+
+### 2. Criação de Cena, Iluminação Studio & GI Leve
+- **Menu `Shift + A` (Add to Scene)**:
+  - **Luzes Performáticas**: `Sun Light` (`DirectionalLight`), `Area Softbox` (`RectAreaLight` com `RectAreaLightUniformsLib`), `Spot Light` e `Point Light` — **sombras ativas por padrão (`Cast Shadow = ON`)** e controle individual por luz (estilo game engine) + Shadow Map `512 / 1024 / 2048`.
+  - **Linha Tracejada de Direção da Luz**: raio tracejado fino estilo Blender indicando a direção exata de cada `Sun`, `Area` e `Spot` com comprimento configurável (**`Off` / `Short` / `Med` / `Long`**).
+  - **Temperatura Física em Kelvin (`1800K–12000K`)** + presets fotográficos (`2700K Warm`, `3200K Tungsten`, `4500K Studio`, `5600K Daylight`, `6500K Neutral`, `9000K Cool`) + Color Picker.
+  - **Objetos de Cenário**: `Studio Floor`, `Cyclorama Backdrop` (fundo infinito fotográfico curvo), `Product Pedestal`, **`Bounce Reflector`** (painel rebatedor branco para reflexos em metais), `Cube`, `Sphere` e `Cylinder`.
+- **World Environment IBL + Modo `None (Manual)`**:
+  - Opção **`None (Manual)`** (`scene.environment = null`, fundo sólido puro sem luz escondida) para montar 100% da iluminação manualmente.
+  - 5 presets procedurais offline (`Studio Soft`, `Studio High Contrast`, `Outdoor`, `Neutral`, `Dark Studio`) + upload de `.hdr` / `.exr`.
+- **Studio Shading & GI**:
+  - **Real Silhouette Contact Shadows**: sombra de contato real por profundidade ortográfica + blur Gaussiano em 2 passadas (silhueta exata de pés/bases retangulares, 0ms/frame após captura, exportável como `contact-shadow.png`).
+  - **Ambient Occlusion (`GTAOPass`)**: oclusão de frestas, portas e gavetas nativa do Three.js.
+  - **GI Bounce Probe (`CubeCamera` + `PMREM` + `LightProbe`)**: captura suas luzes customizadas, Cyclorama e painéis `Bounce Reflector` para gerar reflexões e rebatimento difuso real em metais mesmo com `Environment = None`.
+
+### 3. Modo de Edição (`Tab`), Materiais Físicos & Normais
+- **Edit Mode (`Tab`)**: selecione vértices (`1`) ou faces (`2`) com `LMB`, `Shift+LMB`, **Box Select (`B`)**, **Linked (`L`)**, **All (`A`)** e **Invert (`Ctrl+I`)**, e clique em **Assign** para aplicar materiais diferentes em partes específicas do mesmo mesh (`BufferGeometry.groups` compatível com `.glb`).
+- **Mesh Normals & GPU UV Pre-Baker**: `Shade Flat`, `Shade Smooth`, `Auto Smooth` por ângulo (`0°–180°`) com ponderação exata por ângulo de vértice, e pré-bake de texturas em UV (`512/1024/2048px`).
+- **Stack Óptico Completo (`MeshPhysicalMaterial`) + 12 Studio Presets**: `Transmission`, `IOR`, `Thickness`, `Dispersion`, `Attenuation`, `Clearcoat`, `Sheen`, `Iridescence`, `Anisotropy`, `Double-Sided Thin Glass` e **Compare Original**.
+
+### 4. Timeline Geral & Editor de Animações
+- **Timeline Geral (`All Animations — Master`)** como padrão (pausada em `0.00s`), reproduzindo todos os clips sincronizados como no Blender, com seleção individual de clips, controle de velocidade (`0.25x`–`2x`), Loop (`Repeat`/`Once`/`PingPong`), **Dope Sheet** com **Solo / Mute / Jump**, mistura **NLA** e **Split by Object** em 1 clique para exportações fundidas do Blender.
+
+### 5. Export Studio Centralizado (Pacote Multi-Qualidade `.ZIP`)
+- Botão principal **`Export Studio`** no topo da aplicação:
+  - **Export Complete Web Bundle (`.ZIP`)**: gera em 1 clique `high/` (PBR completo), `mid/` (texturas `≤1024px` + **Smart Baked Ambient Occlusion**), `low/` (texturas `≤512px` + **Full Pre-Baked Lighting & Bounce**), `contact-shadow.png`, `scene-config.json` v3.0 (re-importável!), `setup-threejs.js` (com detecção automática de tier por dispositivo) e um `README.md` de integração.
+  - Exportações individuais rápidas: `Single .GLB`, `Contact Shadow PNG`, `Save Config JSON` e `Load Config JSON`.
+
+---
+
+## Atalhos de Teclado (Padrão Blender)
+
+| Atalho | Ação |
+| :--- | :--- |
+| `Shift + A` | Abrir menu **Add to Scene** (Luzes e Objetos no 3D Cursor) |
+| `Shift + RMB` | Posicionar **3D Cursor** na superfície ou no chão (`y = 0`) |
+| `Shift + C` | Resetar **3D Cursor** para a origem `(0, 0, 0)` |
+| `G` / `R` / `S` | Iniciar transformação modal **Move** / **Rotate** / **Scale** |
+| `X` / `Y` / `Z` (em modal) | Travar eixo (2× toque alterna **Global ↔ Local**) |
+| `Shift + X/Y/Z` (em modal) | Excluir eixo (travar no plano `YZ` / `XZ` / `XY`) |
+| `0-9`, `.`, `-` (em modal) | Digitar valor numérico exato (`m`, `°` ou fator) |
+| `LMB` / `Enter` · `RMB` / `Esc` | Confirmar · Cancelar transformação modal |
+| `Shift + D` / `X` (`Del`) | Duplicar / Deletar luz ou objeto de cenário |
+| `Tab` | Alternar **Object Mode** ↔ **Edit Mode** (`1` Vert, `2` Face, `B` Box, `L` Linked) |
+| `1` / `3` / `7` (`+Ctrl`) · `5` | Vistas Front/Right/Top (opostas com `Ctrl`) · Persp/Ortho |
+| `F` / `Home` · `Z` · `Shift+Alt+Z` | Frame Selected / All · Shading · Toggle Selection Overlays |
+| `Space` | Play / Pause da Timeline |
+
+---
+
+## Stack Técnica & Desenvolvimento Local
+
+- **Engine 3D**: Pure Imperative **Three.js v0.176** + TypeScript (zero wrappers pesados; `GLTFLoader`, `GLTFExporter`, `DRACOLoader`, `KTX2Loader`, `MeshoptDecoder`, `RectAreaLightUniformsLib`, `TransformControls`, `GTAOPass`, `LightProbeGenerator`, `PMREMGenerator`)
+- **Interface**: **React 19** + **Vite 6** + **Tailwind CSS v4** + **Radix UI** + **Zustand** + **Vitest** (33 testes unitários)
 
 ```bash
-# Install dependencies (automatically syncs local Draco & Basis/KTX2 decoders into public/decoders/)
+# Instalar dependências (sincroniza decoders locais Draco & Basis/KTX2 em public/decoders/)
 npm install
 
-# Start local dev server
+# Rodar servidor de desenvolvimento local
 npm run dev
 
-# Run Vitest unit suite
+# Executar suíte de testes unitários (Vitest)
 npm test
 
-# Typecheck & build production bundle
+# Typecheck + build de produção
 npm run build
 
-# Launch as a standalone desktop app window (optionally pass a .glb/.gltf path)
+# Abrir como aplicativo desktop standalone (aceita caminho de .glb/.gltf opcional)
 npm run app
 
-# Install clickable Linux/KDE desktop shortcut, app menu entry, and "Open With" .glb/.gltf handler
+# Instalar atalho clicável no desktop Linux/KDE e associação "Abrir Com" para .glb/.gltf
 npm run install-desktop
 ```
+
+---
+
+## Vibe Coding & Desenvolvimento Assistido por IA
+
+Este projeto (**Reflecton3D**) foi inteiramente **vibecodado** de forma iterativa e colaborativa (da fundação v1 até o estúdio completo v6) utilizando **Google Antigravity** com modelos da família **Gemini**, combinando:
+- Sessões de alinhamento arquitetural e UX guiadas por uso real de produção (armários metálicos, vidros físicos e animações exportadas do Blender);
+- Evolução incremental com **commits semânticos atômicos** na branch `main`;
+- Validação contínua com testes unitários (`Vitest`), build estrito (`tsc --noEmit && vite build`) e auditorias visuais automatizadas em **WebGL/Chromium headless**.
+
+---
+
+## Licença
+
+MIT
