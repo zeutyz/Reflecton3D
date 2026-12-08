@@ -172,7 +172,7 @@ export class SelectionManager {
     clientY: number,
     domElement: HTMLElement,
     camera: THREE.Camera,
-    pickLightFn?: (raycaster: THREE.Raycaster) => string | null,
+    pickLightFn?: (raycaster: THREE.Raycaster) => { uuid: string; distance: number } | null,
   ): { objectUuid: string | null; firstMaterialUuid: string | null } {
     const rect = domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
@@ -184,13 +184,7 @@ export class SelectionManager {
 
     this.raycaster.setFromCamera(this.ndc, camera);
 
-    // Check light pick proxies first so clicking a floating studio light helper selects it directly
-    if (pickLightFn) {
-      const lightUuid = pickLightFn(this.raycaster);
-      if (lightUuid) {
-        return this.selectByUuid(lightUuid);
-      }
-    }
+    const lightHit = pickLightFn ? pickLightFn(this.raycaster) : null;
 
     const targets: THREE.Object3D[] = [];
     if (this.assetRoot) targets.push(this.assetRoot);
@@ -198,13 +192,16 @@ export class SelectionManager {
       targets.push(extra);
     }
 
-    if (targets.length === 0) {
-      this.clearSelection();
-      return { objectUuid: null, firstMaterialUuid: null };
+    let visibleHit: THREE.Intersection | undefined;
+    if (targets.length > 0) {
+      const hits = this.raycaster.intersectObjects(targets, true);
+      visibleHit = hits.find((hit) => this.isEffectivelyVisible(hit.object));
     }
 
-    const hits = this.raycaster.intersectObjects(targets, true);
-    const visibleHit = hits.find((hit) => this.isEffectivelyVisible(hit.object));
+    // Depth-compare light helper hit vs mesh hit so lights behind geometry never steal clicks!
+    if (lightHit && (!visibleHit || lightHit.distance <= visibleHit.distance + 0.08)) {
+      return this.selectByUuid(lightHit.uuid);
+    }
 
     if (!visibleHit) {
       this.clearSelection();
@@ -249,7 +246,15 @@ export class SelectionManager {
     if (!this.selectedObject) return null;
     this.selectedObject.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.selectedObject);
-    return box.isEmpty() ? null : box;
+    if (!box.isEmpty()) return box;
+    // Synthesize a comfortable framing box around lights / empties
+    const worldPos = new THREE.Vector3();
+    this.selectedObject.getWorldPosition(worldPos);
+    return new THREE.Box3().setFromCenterAndSize(worldPos, new THREE.Vector3(2.4, 2.4, 2.4));
+  }
+
+  public getOverlayGroup(): THREE.Group {
+    return this.overlayGroup;
   }
 
   public setOverlayVisible(visible: boolean): void {

@@ -16,6 +16,7 @@ export class TransformController {
   private lastDragEndTime = 0;
 
   private onChangeCallback: ((obj: THREE.Object3D) => void) | null = null;
+  private onDragEndCallback: ((obj: THREE.Object3D) => void) | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -42,6 +43,9 @@ export class TransformController {
       this.orbitControls.enabled = !isDragging;
       if (!isDragging) {
         this.lastDragEndTime = performance.now();
+        if (this.attachedObject) {
+          this.onDragEndCallback?.(this.attachedObject);
+        }
       }
     });
 
@@ -58,6 +62,10 @@ export class TransformController {
 
   public setOnChange(cb: (obj: THREE.Object3D) => void): void {
     this.onChangeCallback = cb;
+  }
+
+  public setOnDragEnd(cb: (obj: THREE.Object3D) => void): void {
+    this.onDragEndCallback = cb;
   }
 
   public setCamera(camera: THREE.Camera): void {

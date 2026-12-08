@@ -103,8 +103,10 @@ describe('Blender Viewport Precision (3D Cursor, Light Direction Rays & Modal G/
     expect(lastAxis).toBe('xz');
 
     modal.handleKeyDown(new KeyboardEvent('keydown', { key: '3' }));
-    expect(mesh.scale.x).toBeCloseTo(3, 2);
-    expect(mesh.scale.y).toBeCloseTo(1, 2);
+    // Because mesh was rotated +90° around Z (Local X -> Global +Y, Local Y -> Global -X),
+    // scaling ×3 in Global XZ (Shift+Y) scales Local Y & Local Z by 3 while keeping Local X (Global Y) at 1!
+    expect(mesh.scale.x).toBeCloseTo(1, 2);
+    expect(mesh.scale.y).toBeCloseTo(3, 2);
     expect(mesh.scale.z).toBeCloseTo(3, 2);
 
     modal.handleKeyDown(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -126,5 +128,40 @@ describe('Blender Viewport Precision (3D Cursor, Light Direction Rays & Modal G/
     expect(basis.z.y).toBeCloseTo(1, 3);
     expect(Math.abs(basis.x.dot(basis.z))).toBeLessThan(1e-5);
     expect(Math.abs(basis.y.dot(basis.z))).toBeLessThan(1e-5);
+  });
+
+  it('spawns horizontal Plane & Studio Floor with zero rotation and scales rotated objects along true Global axes', () => {
+    const scene = new THREE.Scene();
+    const dom = document.createElement('div');
+    const camera = new THREE.PerspectiveCamera(45, 1.5, 0.1, 100);
+    camera.position.set(0, 4, 6);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld(true);
+
+    const builder = new SceneBuilderManager(scene);
+    const { info: planeInfo, mesh: planeMesh } = builder.addPrimitive('plane');
+    expect(planeInfo.rotationDeg).toEqual([0, 0, 0]);
+    expect((planeMesh.material as THREE.MeshStandardMaterial).side).toBe(THREE.DoubleSide);
+
+    const { info: floorInfo } = builder.addPrimitive('studio-floor');
+    expect(floorInfo.rotationDeg).toEqual([0, 0, 0]);
+
+    // Rotate plane +90° around Y: Local X now points along Global -Z, Local Z points along Global +X!
+    planeMesh.rotation.y = Math.PI / 2;
+    planeMesh.updateMatrixWorld(true);
+
+    const modal = new ModalTransformController(scene, dom);
+    modal.start({ mode: 'scale', target: planeMesh, camera, orientation: 'global' });
+    // S -> Z -> 3 in GLOBAL mode must stretch along Global Z (which is the rotated mesh's Local X!)
+    modal.handleKeyDown(new KeyboardEvent('keydown', { key: 'z' }));
+    modal.handleKeyDown(new KeyboardEvent('keydown', { key: '3' }));
+    modal.handleKeyDown(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+    expect(planeMesh.scale.x).toBeCloseTo(3, 2);
+    expect(planeMesh.scale.y).toBeCloseTo(1, 2);
+    expect(planeMesh.scale.z).toBeCloseTo(1, 2);
+
+    modal.dispose();
+    builder.dispose();
   });
 });

@@ -114,7 +114,12 @@ export function MeshDataInspector({
         >
           <div className="space-y-2">
             <div>
-              <div className="mb-1 text-[10px] font-medium text-[#9a9a9a]">Location (m)</div>
+              <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-[#9a9a9a]">
+                <span>Location (m)</span>
+                <span className="font-mono-tech text-[9px] uppercase text-[#6f97d4]">
+                  {transformSpace === 'global' ? 'World' : 'Local'}
+                </span>
+              </div>
               <div className="grid grid-cols-3 gap-1">
                 {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
                   <PropertyScrubber

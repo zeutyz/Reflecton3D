@@ -9,6 +9,7 @@ import type {
   ScenePrimitiveInfo,
   ScenePrimitiveKind,
   TransformSnapshot,
+  TransformSpace,
 } from '@/types/lab';
 
 const BEAM_LENGTH_METERS: Record<LightBeamLength, number> = {
@@ -47,7 +48,29 @@ function round1(n: number): number {
   return Number(n.toFixed(1));
 }
 
-export function extractTransformSnapshot(obj: THREE.Object3D): TransformSnapshot {
+export function extractTransformSnapshot(
+  obj: THREE.Object3D,
+  space: TransformSpace = 'global',
+): TransformSnapshot {
+  if (space === 'global') {
+    obj.updateMatrixWorld(true);
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    const worldEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+    obj.getWorldPosition(worldPos);
+    obj.getWorldQuaternion(worldQuat);
+    worldEuler.setFromQuaternion(worldQuat, 'XYZ');
+    return {
+      position: [round3(worldPos.x), round3(worldPos.y), round3(worldPos.z)],
+      rotationDeg: [
+        round1(THREE.MathUtils.radToDeg(worldEuler.x)),
+        round1(THREE.MathUtils.radToDeg(worldEuler.y)),
+        round1(THREE.MathUtils.radToDeg(worldEuler.z)),
+      ],
+      scale: [round3(obj.scale.x), round3(obj.scale.y), round3(obj.scale.z)],
+    };
+  }
+
   return {
     position: [round3(obj.position.x), round3(obj.position.y), round3(obj.position.z)],
     rotationDeg: [
@@ -62,16 +85,35 @@ export function extractTransformSnapshot(obj: THREE.Object3D): TransformSnapshot
 export function applyTransformSnapshot(
   obj: THREE.Object3D,
   patch: Partial<TransformSnapshot>,
+  space: TransformSpace = 'global',
 ): void {
   if (patch.position) {
-    obj.position.set(patch.position[0], patch.position[1], patch.position[2]);
+    if (space === 'global' && obj.parent) {
+      obj.parent.updateMatrixWorld(true);
+      const localPos = obj.parent.worldToLocal(
+        new THREE.Vector3(patch.position[0], patch.position[1], patch.position[2]),
+      );
+      obj.position.copy(localPos);
+    } else {
+      obj.position.set(patch.position[0], patch.position[1], patch.position[2]);
+    }
   }
   if (patch.rotationDeg) {
-    obj.rotation.set(
+    const targetEuler = new THREE.Euler(
       THREE.MathUtils.degToRad(patch.rotationDeg[0]),
       THREE.MathUtils.degToRad(patch.rotationDeg[1]),
       THREE.MathUtils.degToRad(patch.rotationDeg[2]),
+      'XYZ',
     );
+    if (space === 'global' && obj.parent) {
+      obj.parent.updateMatrixWorld(true);
+      const parentWorldQuat = new THREE.Quaternion();
+      obj.parent.getWorldQuaternion(parentWorldQuat);
+      const targetWorldQuat = new THREE.Quaternion().setFromEuler(targetEuler);
+      obj.quaternion.copy(parentWorldQuat.invert().multiply(targetWorldQuat));
+    } else {
+      obj.rotation.copy(targetEuler);
+    }
   }
   if (patch.scale) {
     obj.scale.set(
@@ -299,7 +341,9 @@ export class SceneBuilderManager {
 
       light = area;
       helper = new RectAreaLightHelper(area);
-      proxyGeo = new THREE.PlaneGeometry(width, height);
+      // Compact central pick handle offset slightly behind helper to prevent Z-fighting or stealing model clicks
+      proxyGeo = new THREE.PlaneGeometry(Math.min(width * 0.45, 0.9), Math.min(height * 0.45, 0.65));
+      proxyGeo.translate(0, 0, -0.02);
     } else if (kind === 'spot') {
       const spot = new THREE.SpotLight(
         hex,
@@ -326,7 +370,9 @@ export class SceneBuilderManager {
 
       light = spot;
       helper = new THREE.SpotLightHelper(spot);
+      // Align cone tip along local -Z emission direction (default ConeGeometry points +Y)
       proxyGeo = new THREE.ConeGeometry(0.26, 0.45, 12);
+      proxyGeo.rotateX(Math.PI / 2);
     } else {
       const point = new THREE.PointLight(
         hex,
@@ -491,11 +537,25 @@ export class SceneBuilderManager {
     let defaultCastShadow = true;
     let defaultReceiveShadow = true;
 
-    if (kind === 'studio-floor') {
+    if (kind === 'plane') {
+      // Standard Blender-style horizontal 2x2m Plane with baked -90° X so local X/Y/Z === Global X/Y/Z at spawn!
+      geo = new THREE.PlaneGeometry(2, 2);
+      geo.rotateX(-Math.PI / 2);
+      defaultName = this.nextName('Plane');
+      defaultPos = [0, 0, 0];
+      defaultRotDeg = [0, 0, 0];
+      defaultColor = '#666e7a';
+      defaultRough = 0.68;
+      defaultMetal = 0.05;
+      defaultCastShadow = true;
+      defaultReceiveShadow = true;
+    } else if (kind === 'studio-floor') {
+      // Bake horizontal orientation into geometry so Rotation = (0,0,0) and Global/Local axes match!
       geo = new THREE.PlaneGeometry(16, 16);
+      geo.rotateX(-Math.PI / 2);
       defaultName = this.nextName('Studio_Floor');
       defaultPos = [0, 0, 0];
-      defaultRotDeg = [-90, 0, 0];
+      defaultRotDeg = [0, 0, 0];
       defaultColor = '#2d3036';
       defaultRough = 0.82;
       defaultCastShadow = false;
@@ -547,12 +607,17 @@ export class SceneBuilderManager {
       defaultRough = 0.45;
     }
 
+    const isOpenSurface =
+      kind === 'plane' || kind === 'studio-floor' || kind === 'bounce-card' || kind === 'cyclorama';
     const mat = new THREE.MeshStandardMaterial({
       name: `Mat_${config?.name || defaultName}`,
       color: new THREE.Color(config?.color ?? defaultColor),
       roughness: config?.roughness ?? defaultRough,
       metalness: config?.metalness ?? defaultMetal,
-      side: kind === 'bounce-card' ? THREE.DoubleSide : THREE.FrontSide,
+      side: isOpenSurface ? THREE.DoubleSide : THREE.FrontSide,
+      polygonOffset: kind === 'studio-floor' || kind === 'plane',
+      polygonOffsetFactor: kind === 'studio-floor' || kind === 'plane' ? 1 : 0,
+      polygonOffsetUnits: kind === 'studio-floor' || kind === 'plane' ? 1 : 0,
       emissive: kind === 'bounce-card' ? new THREE.Color('#eef2f8') : new THREE.Color('#000000'),
       emissiveIntensity: kind === 'bounce-card' ? 0.55 : 0,
     });
@@ -679,11 +744,41 @@ export class SceneBuilderManager {
     return this.lights.has(uuid) || this.primitives.has(uuid);
   }
 
-  public pickLightAtRay(raycaster: THREE.Raycaster): string | null {
+  private shadowAnchorCenter = new THREE.Vector3(0, 0.7, 0);
+
+  public setShadowAnchorCenter(center: THREE.Vector3): void {
+    this.shadowAnchorCenter.copy(center);
+    this.syncHelpers();
+  }
+
+  public aimLightAt(uuid: string, target: THREE.Vector3): SceneLightInfo | null {
+    const rec = this.lights.get(uuid);
+    if (!rec || rec.kind === 'point') return null;
+    rec.light.lookAt(target);
+    rec.light.updateMatrixWorld(true);
+    this.syncHelpers();
+    return this.toLightInfo(rec);
+  }
+
+  public hasVisibleFloorPrimitive(): boolean {
+    for (const rec of this.primitives.values()) {
+      if (
+        (rec.kind === 'studio-floor' || rec.kind === 'cyclorama') &&
+        rec.mesh.visible &&
+        this.userPrimitivesGroup.visible
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public pickLightAtRay(raycaster: THREE.Raycaster): { uuid: string; distance: number } | null {
     if (!this.showLightHelpers || this.lights.size === 0) return null;
     const hits = raycaster.intersectObjects(this.pickProxiesGroup.children, false);
     const hit = hits.find((h) => h.object.visible);
-    return (hit?.object.userData.proxyTargetUuid as string | undefined) ?? null;
+    const uuid = hit?.object.userData.proxyTargetUuid as string | undefined;
+    return hit && uuid ? { uuid, distance: hit.distance } : null;
   }
 
   public setShowLightHelpers(visible: boolean): void {
@@ -720,20 +815,62 @@ export class SceneBuilderManager {
 
   public syncHelpers(): void {
     const showBeams = this.lightBeamLength !== 'off';
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    const isEffectivelyVisible = (obj: THREE.Object3D): boolean => {
+      let curr: THREE.Object3D | null = obj;
+      while (curr) {
+        if (!curr.visible) return false;
+        curr = curr.parent;
+      }
+      return true;
+    };
+
     this.lights.forEach((rec) => {
       rec.light.updateMatrixWorld(true);
-      rec.helper.visible = this.showLightHelpers && rec.light.visible;
-      rec.pickProxy.visible = this.showLightHelpers && rec.light.visible;
+      const groupVisible = isEffectivelyVisible(this.userLightsGroup);
+      const lightActive = isEffectivelyVisible(rec.light);
+      rec.light.getWorldPosition(worldPos);
+      rec.light.getWorldQuaternion(worldQuat);
 
-      rec.pickProxy.position.copy(rec.light.position);
-      rec.pickProxy.quaternion.copy(rec.light.quaternion);
+      // Keep muted lights subtly visible/selectable if group is visible, hide if group or helpers off
+      rec.helper.visible = this.showLightHelpers && groupVisible && lightActive;
+      rec.pickProxy.visible = this.showLightHelpers && groupVisible && lightActive;
+
+      rec.pickProxy.position.copy(worldPos);
+      rec.pickProxy.quaternion.copy(worldQuat);
 
       if (rec.beamGroup && rec.beamLine) {
-        rec.beamGroup.visible = this.showLightHelpers && rec.light.visible && showBeams;
-        rec.beamGroup.position.copy(rec.light.position);
-        rec.beamGroup.quaternion.copy(rec.light.quaternion);
+        rec.beamGroup.visible = this.showLightHelpers && groupVisible && lightActive && showBeams;
+        rec.beamGroup.position.copy(worldPos);
+        rec.beamGroup.quaternion.copy(worldQuat);
         const beamMat = rec.beamLine.material as THREE.LineDashedMaterial;
         beamMat.color.copy(rec.light.color).lerp(new THREE.Color('#ffe082'), 0.45);
+      }
+
+      // Keep Sun shadow frustum anchored on the scene center in light-view space so rotating a Sun never loses shadows!
+      if (rec.light instanceof THREE.DirectionalLight) {
+        const cam = rec.light.shadow.camera;
+        const targetWorld = new THREE.Vector3();
+        rec.light.target.getWorldPosition(targetWorld);
+        const viewMat = new THREE.Matrix4().lookAt(worldPos, targetWorld, new THREE.Vector3(0, 1, 0));
+        // Handle vertical top/bottom sun degeneracy
+        const beamDir = targetWorld.clone().sub(worldPos).normalize();
+        if (Math.abs(beamDir.y) > 0.98) {
+          viewMat.lookAt(worldPos, targetWorld, new THREE.Vector3(0, 0, 1));
+        }
+        viewMat.setPosition(worldPos);
+        const invView = viewMat.clone().invert();
+        const localAnchor = this.shadowAnchorCenter.clone().applyMatrix4(invView);
+        const f = rec.shadowFrustum;
+        const anchorDist = -localAnchor.z;
+        cam.left = localAnchor.x - f;
+        cam.right = localAnchor.x + f;
+        cam.bottom = localAnchor.y - f;
+        cam.top = localAnchor.y + f;
+        cam.near = anchorDist - f * 2.5;
+        cam.far = anchorDist + f * 2.5;
+        cam.updateProjectionMatrix();
       }
 
       if (
@@ -743,14 +880,18 @@ export class SceneBuilderManager {
       ) {
         rec.helper.update();
       } else if (rec.helper instanceof RectAreaLightHelper) {
-        rec.helper.position.copy(rec.light.position);
-        rec.helper.quaternion.copy(rec.light.quaternion);
+        rec.helper.position.copy(worldPos);
+        rec.helper.quaternion.copy(worldQuat);
       }
     });
   }
 
   public getHelpersGroup(): THREE.Group {
     return this.helpersGroup;
+  }
+
+  public getPickProxiesGroup(): THREE.Group {
+    return this.pickProxiesGroup;
   }
 
   public getLightInfos(): SceneLightInfo[] {

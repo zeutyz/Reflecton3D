@@ -38,7 +38,8 @@ const PRIMITIVE_ITEMS: {
   sub: string;
   icon: typeof Box;
 }[] = [
-  { kind: 'studio-floor', label: 'Studio Floor', sub: 'Shadow-receiving ground plane', icon: Square },
+  { kind: 'plane', label: 'Plane', sub: '2m×2m horizontal mesh · Double-sided', icon: Square },
+  { kind: 'studio-floor', label: 'Studio Floor', sub: '16m shadow-receiving ground plane', icon: Square },
   { kind: 'cyclorama', label: 'Cyclorama Backdrop', sub: 'Seamless curved photo studio sweep', icon: Layers },
   { kind: 'pedestal', label: 'Product Pedestal', sub: 'Display plinth for product staging', icon: Cylinder },
   { kind: 'bounce-card', label: 'Bounce Reflector', sub: 'White studio card for metal reflections & GI', icon: RectangleHorizontal },

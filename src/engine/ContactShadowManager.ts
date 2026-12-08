@@ -160,15 +160,36 @@ export class ContactShadowManager {
     this.group.visible = false;
   }
 
+  private shadowCatcherSuppressed = false;
+  private shadowCatcherAllowed = true;
+
   public updateOptions(patch: Partial<ContactShadowOptions>): void {
     this.options = { ...this.options, ...patch };
     this.contactMat.opacity = this.options.opacity;
-    this.contactPlane.visible = this.options.enabled && this.hasBaked;
+    this.syncVisibility();
+  }
+
+  public setShadowCatcherAllowed(allowed: boolean): void {
+    this.shadowCatcherAllowed = allowed;
+    this.syncVisibility();
+  }
+
+  public setShadowCatcherSuppressed(suppressed: boolean): void {
+    this.shadowCatcherSuppressed = suppressed;
+    this.syncVisibility();
   }
 
   public setVisible(visible: boolean): void {
     this.group.visible = visible;
-    this.contactPlane.visible = visible && this.options.enabled && this.hasBaked;
+    this.syncVisibility();
+  }
+
+  private syncVisibility(): void {
+    this.contactPlane.visible = this.group.visible && this.options.enabled && this.hasBaked;
+    // Keep real-time directional shadow catcher independent of Contact Shadow toggle,
+    // and suppress it whenever a visible Studio Floor / Cyclorama already receives shadows!
+    this.shadowCatcher.visible =
+      this.group.visible && this.shadowCatcherAllowed && !this.shadowCatcherSuppressed;
   }
 
   public getFootprint(): { width: number; depth: number; y: number } {

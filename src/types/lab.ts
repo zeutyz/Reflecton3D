@@ -81,6 +81,7 @@ export interface SceneBakeState {
 export type SceneLightKind = 'sun' | 'area' | 'spot' | 'point';
 
 export type ScenePrimitiveKind =
+  | 'plane'
   | 'studio-floor'
   | 'cyclorama'
   | 'pedestal'

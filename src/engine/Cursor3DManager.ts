@@ -226,10 +226,19 @@ export class Cursor3DManager {
     );
     this.raycaster.setFromCamera(ndc, camera);
 
+    const isEffectivelyVisible = (obj: THREE.Object3D): boolean => {
+      let curr: THREE.Object3D | null = obj;
+      while (curr) {
+        if (!curr.visible) return false;
+        curr = curr.parent;
+      }
+      return true;
+    };
+
     const targets = pickableRoots.filter((r): r is THREE.Object3D => Boolean(r && r.visible));
     if (targets.length > 0) {
       const hits = this.raycaster.intersectObjects(targets, true);
-      const validHit = hits.find((h) => h.object.visible && h.object instanceof THREE.Mesh);
+      const validHit = hits.find((h) => h.object instanceof THREE.Mesh && isEffectivelyVisible(h.object));
       if (validHit) {
         const normal = new THREE.Vector3(0, 1, 0);
         if (validHit.face) {

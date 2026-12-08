@@ -108,6 +108,7 @@ export class ModalTransformController {
 
   private initialLocalPos = new THREE.Vector3();
   private initialLocalQuat = new THREE.Quaternion();
+  private initialWorldQuat = new THREE.Quaternion();
   private initialLocalScale = new THREE.Vector3();
   private initialWorldPos = new THREE.Vector3();
 
@@ -196,12 +197,14 @@ export class ModalTransformController {
       this.restoreInitial();
       this.mode = params.mode;
       this.axisLock = 'none';
+      this.effectiveOrientation = this.baseOrientation;
       this.axisTapCount = 0;
       this.lastTappedAxis = null;
       this.numericInput = '';
       this.accumulatedAngleRad = 0;
       this.captureStartPointer(params.camera);
       this.updateAxisGuides();
+      this.onTransformUpdate?.(this.target);
       this.emitState('0.00');
       return true;
     }
@@ -224,6 +227,7 @@ export class ModalTransformController {
     params.target.updateMatrixWorld(true);
     this.initialLocalPos.copy(params.target.position);
     this.initialLocalQuat.copy(params.target.quaternion);
+    params.target.getWorldQuaternion(this.initialWorldQuat);
     this.initialLocalScale.copy(params.target.scale);
     params.target.getWorldPosition(this.initialWorldPos);
 
@@ -569,6 +573,11 @@ export class ModalTransformController {
         const p1 = this.raycastPlaneAt(this.lastPointer.x, this.lastPointer.y, dragPlane);
         if (p0 && p1) {
           worldDelta.subVectors(p1, p0);
+          // Clamp extreme grazing-angle plane intersections to avoid horizon explosions
+          const maxStudioDelta = 80;
+          if (worldDelta.length() > maxStudioDelta) {
+            worldDelta.setLength(maxStudioDelta);
+          }
           if (this.axisLock === 'x' || this.axisLock === 'y' || this.axisLock === 'z') {
             const axisVec = basis[this.axisLock];
             const proj = worldDelta.dot(axisVec);
@@ -670,11 +679,35 @@ export class ModalTransformController {
           ? factor
           : 1;
 
-      this.target.scale.set(
-        Math.max(0.01, this.initialLocalScale.x * sx),
-        Math.max(0.01, this.initialLocalScale.y * sy),
-        Math.max(0.01, this.initialLocalScale.z * sz),
-      );
+      if (this.axisLock === 'none' || this.effectiveOrientation === 'local') {
+        this.target.scale.set(
+          Math.max(0.01, this.initialLocalScale.x * sx),
+          Math.max(0.01, this.initialLocalScale.y * sy),
+          Math.max(0.01, this.initialLocalScale.z * sz),
+        );
+      } else {
+        // Project basis-space scale (Global or Normal) onto the object's initial world-rotated local axes!
+        const localAxisX = new THREE.Vector3(1, 0, 0).applyQuaternion(this.initialWorldQuat).normalize();
+        const localAxisY = new THREE.Vector3(0, 1, 0).applyQuaternion(this.initialWorldQuat).normalize();
+        const localAxisZ = new THREE.Vector3(0, 0, 1).applyQuaternion(this.initialWorldQuat).normalize();
+
+        const projectScale = (u: THREE.Vector3): number =>
+          Math.hypot(
+            sx * u.dot(basis.x),
+            sy * u.dot(basis.y),
+            sz * u.dot(basis.z),
+          );
+
+        const lx = projectScale(localAxisX);
+        const ly = projectScale(localAxisY);
+        const lz = projectScale(localAxisZ);
+
+        this.target.scale.set(
+          Math.max(0.01, this.initialLocalScale.x * lx),
+          Math.max(0.01, this.initialLocalScale.y * ly),
+          Math.max(0.01, this.initialLocalScale.z * lz),
+        );
+      }
       this.target.updateMatrixWorld(true);
       this.emitState(`×${factor.toFixed(2)}`);
     }

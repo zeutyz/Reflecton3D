@@ -172,6 +172,15 @@ export class CameraRig {
     this.projection = next;
     this.controls.object = this.activeCamera;
     this.controls.update();
+    // Dynamically adapt perspective near plane to current zoom distance (prevents close-up clipping on wide catalogs)
+    if (this.projection === 'perspective') {
+      const dist = Math.max(0.05, this.perspectiveCamera.position.distanceTo(this.controls.target));
+      const targetNear = THREE.MathUtils.clamp(dist / 500, 0.002, 0.5);
+      if (Math.abs(this.perspectiveCamera.near - targetNear) > targetNear * 0.25) {
+        this.perspectiveCamera.near = targetNear;
+        this.perspectiveCamera.updateProjectionMatrix();
+      }
+    }
   }
 
   public setFov(fov: number): void {
@@ -211,7 +220,7 @@ export class CameraRig {
     box.getCenter(center);
     box.getSize(size);
 
-    const maxDim = Math.max(size.x, size.y, size.z, 0.2);
+    const maxDim = Math.max(size.x, size.y, size.z, 0.05);
     const fovRad = THREE.MathUtils.degToRad(this.perspectiveCamera.fov);
     const distance = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.65;
 
@@ -224,12 +233,18 @@ export class CameraRig {
 
     const endPos = center.clone().addScaledVector(currentDir, distance);
 
-    // Update ortho frustum size to comfortably fit the framed bounding box
+    // Scale orbit limits & ortho clipping proportionally to scene bounds (supports tiny & large catalog GLBs!)
+    this.controls.minDistance = Math.max(0.01, maxDim * 0.04);
+    this.controls.maxDistance = Math.max(500, distance * 20);
+
+    // Update ortho frustum size and depth range to comfortably fit the framed bounding box
     this.orthoFrustumHeight = maxDim * 1.65;
+    this.orthographicCamera.near = -Math.max(500, distance * 12);
+    this.orthographicCamera.far = Math.max(2000, distance * 30);
     this.orthographicCamera.zoom = 1;
     this.updateOrthoFrustum();
 
-    this.perspectiveCamera.near = Math.max(0.005, distance / 500);
+    this.perspectiveCamera.near = Math.max(0.002, distance / 600);
     this.perspectiveCamera.far = Math.max(500, distance * 80);
     this.perspectiveCamera.updateProjectionMatrix();
 
@@ -243,9 +258,9 @@ export class CameraRig {
     }
   }
 
-  public setViewPreset(preset: CameraViewPreset): void {
+  public setViewPreset(preset: CameraViewPreset, instant = false): void {
     const target = this.controls.target.clone();
-    const distance = Math.max(this.activeCamera.position.distanceTo(target), 0.5);
+    const distance = Math.max(this.activeCamera.position.distanceTo(target), this.controls.minDistance * 2);
 
     const dirMap: Record<CameraViewPreset, THREE.Vector3> = {
       front: new THREE.Vector3(0, 0, 1),
@@ -259,7 +274,31 @@ export class CameraRig {
 
     const dir = dirMap[preset].clone().normalize();
     const endPos = target.clone().addScaledVector(dir, distance);
-    this.startTransition(endPos, target, 240);
+    if (instant) {
+      this.transition = null;
+      this.activeCamera.position.copy(endPos);
+      this.controls.target.copy(target);
+      this.controls.update();
+    } else {
+      this.startTransition(endPos, target, 240);
+    }
+  }
+
+  public setPose(position?: [number, number, number], target?: [number, number, number], instant = true): void {
+    const endPos = position
+      ? new THREE.Vector3(position[0], position[1], position[2])
+      : this.activeCamera.position.clone();
+    const endTarget = target
+      ? new THREE.Vector3(target[0], target[1], target[2])
+      : this.controls.target.clone();
+    if (instant) {
+      this.transition = null;
+      this.activeCamera.position.copy(endPos);
+      this.controls.target.copy(endTarget);
+      this.controls.update();
+    } else {
+      this.startTransition(endPos, endTarget, 240);
+    }
   }
 
   private startTransition(endPos: THREE.Vector3, endTarget: THREE.Vector3, durationMs: number): void {
@@ -294,6 +333,15 @@ export class CameraRig {
       }
     }
     this.controls.update();
+    // Dynamically adapt perspective near plane to current zoom distance (prevents close-up clipping on wide catalogs)
+    if (this.projection === 'perspective') {
+      const dist = Math.max(0.05, this.perspectiveCamera.position.distanceTo(this.controls.target));
+      const targetNear = THREE.MathUtils.clamp(dist / 500, 0.002, 0.5);
+      if (Math.abs(this.perspectiveCamera.near - targetNear) > targetNear * 0.25) {
+        this.perspectiveCamera.near = targetNear;
+        this.perspectiveCamera.updateProjectionMatrix();
+      }
+    }
   }
 
   public getSnapshot(): CameraSnapshot {

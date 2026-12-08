@@ -38,6 +38,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (isEditableTarget(e.target)) return;
+    // Do not hijack keyboard shortcuts while a modal dialog (e.g., Export Studio) is open!
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 
     // Active Blender modal transform (G / R / S) has top priority for X/Y/Z, Shift+Axis, digits, Enter, Esc!
     if (handlers.isModalTransformActive()) {
@@ -115,7 +117,7 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
         handlers.onToggleBoxSelect();
         return;
       }
-      if (key === 'a') {
+      if (key === 'a' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         if (e.altKey) {
           handlers.onEditDeselectAll();
@@ -124,7 +126,7 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
         }
         return;
       }
-      if (key === 'l') {
+      if (key === 'l' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         handlers.onEditSelectLinked();
         return;
@@ -155,12 +157,12 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
       handlers.onSetViewPreset(e.ctrlKey || e.metaKey ? 'bottom' : 'top');
       return;
     }
-    if (key === '5' || e.code === 'Numpad5') {
+    if (!editing && (key === '5' || e.code === 'Numpad5')) {
       e.preventDefault();
       handlers.onToggleProjection();
       return;
     }
-    if (key === 'f' || e.code === 'NumpadDecimal' || key === '.') {
+    if ((key === 'f' || e.code === 'NumpadDecimal' || key === '.') && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       handlers.onFrameSelected();
       return;
@@ -180,7 +182,7 @@ export function attachBlenderHotkeys(handlers: HotkeyHandlers): () => void {
       handlers.onCycleShading();
       return;
     }
-    if (key === 'h') {
+    if (key === 'h' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       if (e.altKey) {
         handlers.onUnhideAll();

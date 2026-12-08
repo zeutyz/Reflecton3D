@@ -128,7 +128,8 @@ export class PreviewEngine {
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCFShadowMap respects per-light shadow.radius (softness) unlike PCFSoftShadowMap
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -169,12 +170,17 @@ export class PreviewEngine {
     this.transformController.setOnChange((obj) => {
       this.sceneBuilder.syncHelpers();
       const store = useLabStore.getState();
-      store.setSelectedTransform(extractTransformSnapshot(obj));
-      if ((obj as THREE.Light).isLight) {
+      store.setSelectedTransform(extractTransformSnapshot(obj, store.viewport.transformSpace));
+      if ((obj as THREE.Light).isLight || this.sceneBuilder.isUserManaged(obj.uuid)) {
         store.setSceneElements(
           this.sceneBuilder.getLightInfos(),
           this.sceneBuilder.getPrimitiveInfos(),
         );
+      }
+    });
+    this.transformController.setOnDragEnd((obj) => {
+      if (this.assetRoot && (obj === this.assetRoot || this.assetRoot.getObjectByProperty('uuid', obj.uuid))) {
+        this.renderPipeline.rebakeContactShadow();
       }
     });
 
@@ -188,7 +194,7 @@ export class PreviewEngine {
       onTransformUpdate: (obj) => {
         this.sceneBuilder.syncHelpers();
         const store = useLabStore.getState();
-        store.setSelectedTransform(extractTransformSnapshot(obj));
+        store.setSelectedTransform(extractTransformSnapshot(obj, store.viewport.transformSpace));
         if ((obj as THREE.Light).isLight || this.sceneBuilder.isUserManaged(obj.uuid)) {
           store.setSceneElements(
             this.sceneBuilder.getLightInfos(),
@@ -250,6 +256,7 @@ export class PreviewEngine {
       if (this.modalTransform.isActive()) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         if (e.button === 0) {
           this.modalTransform.confirm();
         } else if (e.button === 2) {
@@ -260,10 +267,11 @@ export class PreviewEngine {
         return;
       }
 
-      // Blender Shift + Right-Click -> Place 3D Cursor at surface or floor plane!
+      // Blender Shift + Right-Click -> Place 3D Cursor at surface or floor plane (capture phase blocks OrbitControls pan!)
       if (e.button === 2 && e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         this.suppressNextContextMenu = true;
         const pos = this.cursor3D.placeAtClientPoint(
           e.clientX,
@@ -316,7 +324,7 @@ export class PreviewEngine {
       }
     };
 
-    this.renderer.domElement.addEventListener('pointerdown', this.onCanvasPointerDownBound);
+    this.renderer.domElement.addEventListener('pointerdown', this.onCanvasPointerDownBound, true);
     this.renderer.domElement.addEventListener('pointerup', this.onCanvasPointerUpBound);
 
     this.resizeObserver = new ResizeObserver((entries) => {
@@ -441,12 +449,14 @@ export class PreviewEngine {
       firstMaterialUuid ?? undefined,
       this.meshGeometryManager.getMeshDataInfo(objectUuid),
     );
-    store.setSelectedTransform(obj ? extractTransformSnapshot(obj) : null);
+    store.setSelectedTransform(
+      obj ? extractTransformSnapshot(obj, store.viewport.transformSpace) : null,
+    );
 
     if (obj && !this.editModeManager.isActive()) {
       this.transformController.attach(obj);
       if ((obj as THREE.Light).isLight) {
-        store.setActivePropertiesTab('world');
+        store.setActivePropertiesTab('lights');
       }
     } else {
       this.transformController.detach();
@@ -476,45 +486,59 @@ export class PreviewEngine {
     useLabStore.getState().setViewport({ fov });
   }
 
-  public setViewPreset(preset: CameraViewPreset): void {
-    this.cameraRig.setViewPreset(preset);
+  public setViewPreset(preset: CameraViewPreset, instant = false): void {
+    this.cameraRig.setViewPreset(preset, instant);
   }
 
-  public frameAll(): void {
-    if (!this.assetRoot) return;
-    this.assetRoot.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.assetRoot);
-    this.cameraRig.frameBox(box, false);
-  }
-
-  public frameSelected(): void {
-    const selectedBox = this.selectionManager.getSelectedBoundingBox();
-    if (selectedBox) {
-      this.cameraRig.frameBox(selectedBox, false);
-    } else {
-      this.frameAll();
+  public frameAll(instant = false): void {
+    const box = new THREE.Box3();
+    if (this.assetRoot) {
+      this.assetRoot.updateMatrixWorld(true);
+      box.union(new THREE.Box3().setFromObject(this.assetRoot));
+    }
+    if (this.sceneBuilder.userPrimitivesGroup.children.length > 0) {
+      this.sceneBuilder.userPrimitivesGroup.updateMatrixWorld(true);
+      box.union(new THREE.Box3().setFromObject(this.sceneBuilder.userPrimitivesGroup));
+    }
+    if (box.isEmpty() && this.sceneBuilder.userLightsGroup.children.length > 0) {
+      for (const child of this.sceneBuilder.userLightsGroup.children) {
+        const p = new THREE.Vector3();
+        child.getWorldPosition(p);
+        box.expandByPoint(p);
+      }
+      box.expandByScalar(1.5);
+    }
+    if (!box.isEmpty()) {
+      this.cameraRig.frameBox(box, instant);
     }
   }
 
-  public frameObjectByUuid(uuid: string): void {
+  public frameSelected(instant = false): void {
+    const selectedBox = this.selectionManager.getSelectedBoundingBox();
+    if (selectedBox) {
+      this.cameraRig.frameBox(selectedBox, instant);
+    } else {
+      this.frameAll(instant);
+    }
+  }
+
+  public frameObjectByUuid(uuid: string, instant = false): void {
     const obj = this.selectionManager.getObjectByUuid(uuid);
     if (!obj) return;
     obj.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(obj);
-    if (!box.isEmpty()) {
-      this.cameraRig.frameBox(box, false);
+    let box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) {
+      const worldPos = new THREE.Vector3();
+      obj.getWorldPosition(worldPos);
+      box = new THREE.Box3().setFromCenterAndSize(worldPos, new THREE.Vector3(2.4, 2.4, 2.4));
     }
+    this.cameraRig.frameBox(box, instant);
   }
 
   public setShadingMode(mode: ShadingMode): void {
     this.shadingMode = mode;
-    if (mode === 'rendered') {
-      this.scene.overrideMaterial = null;
-    } else if (mode === 'solid') {
-      this.scene.overrideMaterial = this.solidClayMaterial;
-    } else {
-      this.scene.overrideMaterial = this.wireframeOverrideMaterial;
-    }
+    // Shading override is applied cleanly per-mesh in the render loop so gizmos, grid, cursor & contactShadow never turn into clay slabs!
+    this.scene.overrideMaterial = null;
     useLabStore.getState().setViewport({ shading: mode });
   }
 
@@ -906,18 +930,22 @@ export class PreviewEngine {
   }
 
   public updateSelectedTransform(patch: Partial<TransformSnapshot>): void {
-    const uuid = useLabStore.getState().selectedObjectUuid;
+    const store = useLabStore.getState();
+    const uuid = store.selectedObjectUuid;
     const obj = this.selectionManager.getObjectByUuid(uuid);
     if (!obj) return;
-    applyTransformSnapshot(obj, patch);
+    const space = store.viewport.transformSpace;
+    applyTransformSnapshot(obj, patch, space);
     this.sceneBuilder.syncHelpers();
-    const store = useLabStore.getState();
-    store.setSelectedTransform(extractTransformSnapshot(obj));
+    store.setSelectedTransform(extractTransformSnapshot(obj, space));
     if ((obj as THREE.Light).isLight || this.sceneBuilder.isUserManaged(uuid)) {
       store.setSceneElements(
         this.sceneBuilder.getLightInfos(),
         this.sceneBuilder.getPrimitiveInfos(),
       );
+    }
+    if (this.assetRoot && (obj === this.assetRoot || this.assetRoot.getObjectByProperty('uuid', obj.uuid))) {
+      this.renderPipeline.rebakeContactShadow();
     }
   }
 
@@ -1023,7 +1051,12 @@ export class PreviewEngine {
 
   public setTransformSpace(space: TransformSpace): void {
     this.transformController.setSpace(space);
-    useLabStore.getState().setViewport({ transformSpace: space });
+    const store = useLabStore.getState();
+    store.setViewport({ transformSpace: space });
+    const obj = this.selectionManager.getSelectedObject();
+    if (obj) {
+      store.setSelectedTransform(extractTransformSnapshot(obj, space));
+    }
   }
 
   public setShowLightHelpers(show: boolean): void {
@@ -1034,6 +1067,10 @@ export class PreviewEngine {
   private syncSceneBuilderState(): void {
     const lights = this.sceneBuilder.getLightInfos();
     const prims = this.sceneBuilder.getPrimitiveInfos();
+    // Suppress ContactShadowManager's invisible shadowCatcher whenever a real Studio Floor / Cyclorama exists
+    this.renderPipeline.contactShadows.setShadowCatcherSuppressed(
+      this.sceneBuilder.hasVisibleFloorPrimitive(),
+    );
     useLabStore.getState().setSceneElements(lights, prims);
     this.refreshSceneTree();
   }
@@ -1323,9 +1360,17 @@ export class PreviewEngine {
     return true;
   }
 
-  public toggleObjectVisibility(uuid: string): void {
-    this.selectionManager.toggleVisibility(uuid);
+  private syncVisibilitySideEffects(): void {
     this.sceneBuilder.syncHelpers();
+    this.renderPipeline.contactShadows.setShadowCatcherSuppressed(
+      this.sceneBuilder.hasVisibleFloorPrimitive(),
+    );
+    const selected = this.selectionManager.getSelectedObject();
+    if (selected && !selected.visible) {
+      this.transformController.detach();
+    } else if (selected && !this.editModeManager.isActive()) {
+      this.transformController.attach(selected);
+    }
     useLabStore
       .getState()
       .setSceneElements(
@@ -1335,15 +1380,20 @@ export class PreviewEngine {
     this.refreshSceneTree();
   }
 
+  public toggleObjectVisibility(uuid: string): void {
+    this.selectionManager.toggleVisibility(uuid);
+    this.syncVisibilitySideEffects();
+  }
+
   public hideSelectedObject(): void {
     if (this.selectionManager.hideSelected()) {
-      this.refreshSceneTree();
+      this.syncVisibilitySideEffects();
     }
   }
 
   public unhideAllObjects(): void {
     if (this.selectionManager.unhideAll() > 0) {
-      this.refreshSceneTree();
+      this.syncVisibilitySideEffects();
     }
   }
 
@@ -1663,12 +1713,32 @@ export class PreviewEngine {
       this.renderer.info.autoReset = false;
       this.renderer.info.reset();
 
-      // Render using Studio Ultra EffectComposer or direct WebGLRenderer
-      if (this.scene.overrideMaterial) {
-        const prevHelpers = this.helpersGroup.visible;
-        this.helpersGroup.visible = false;
-        this.renderer.render(this.scene, this.cameraRig.activeCamera);
-        this.helpersGroup.visible = prevHelpers;
+      // Render using Solid/Wireframe clean per-mesh override OR Studio Ultra/Standard/Basic pipeline
+      if (this.shadingMode !== 'rendered') {
+        const overrideMat =
+          this.shadingMode === 'solid' ? this.solidClayMaterial : this.wireframeOverrideMaterial;
+        const savedMaterials: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
+        const applyOverride = (root: THREE.Object3D | null) => {
+          if (!root) return;
+          root.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              savedMaterials.push({ mesh: obj, mat: obj.material });
+              obj.material = overrideMat;
+            }
+          });
+        };
+        const prevContactVis = this.renderPipeline.contactShadows.group.visible;
+        this.renderPipeline.contactShadows.group.visible = false;
+        applyOverride(this.assetRoot);
+        applyOverride(this.sceneBuilder.userPrimitivesGroup);
+        try {
+          this.renderer.render(this.scene, this.cameraRig.activeCamera);
+        } finally {
+          for (const item of savedMaterials) {
+            item.mesh.material = item.mat;
+          }
+          this.renderPipeline.contactShadows.group.visible = prevContactVis;
+        }
       } else {
         const allowPost = this.lightingManager.getState().backgroundMode !== 'transparent';
         this.renderPipeline.render(this.cameraRig.activeCamera, allowPost);
@@ -1696,9 +1766,12 @@ export class PreviewEngine {
     this.resizeObserver.disconnect();
     window.removeEventListener('pointermove', this.onWindowPointerMoveBound);
     this.renderer.domElement.removeEventListener('contextmenu', this.onCanvasContextMenuBound);
-    this.renderer.domElement.removeEventListener('pointerdown', this.onCanvasPointerDownBound);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onCanvasPointerDownBound, true);
     this.renderer.domElement.removeEventListener('pointerup', this.onCanvasPointerUpBound);
 
+    if (this.editModeManager.isActive()) {
+      this.editModeManager.exit();
+    }
     this.animationManager.dispose();
     this.modalTransform.dispose();
     this.cursor3D.dispose();
