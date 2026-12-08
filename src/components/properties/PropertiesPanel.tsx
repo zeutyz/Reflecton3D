@@ -1,16 +1,25 @@
 import React from 'react';
-import { Activity, Camera, Clapperboard, Globe, Palette, Triangle } from 'lucide-react';
+import {
+  Box,
+  Camera,
+  Clapperboard,
+  Globe,
+  Palette,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
 import { useLabStore } from '@/store/useLabStore';
 import type { PropertiesTabId } from '@/types/lab';
 import { cn } from '@/utils/cn';
 
 export interface PropertiesPanelProps {
-  materialContent: React.ReactNode;
-  meshContent: React.ReactNode;
-  animationContent: React.ReactNode;
+  lightsContent: React.ReactNode;
   worldContent: React.ReactNode;
+  giBakeContent: React.ReactNode;
+  materialContent: React.ReactNode;
+  objectContent: React.ReactNode;
+  animationContent: React.ReactNode;
   cameraContent: React.ReactNode;
-  diagnosticsContent: React.ReactNode;
 }
 
 const TABS: {
@@ -21,10 +30,24 @@ const TABS: {
   accentClass: string;
 }[] = [
   {
+    id: 'lights',
+    label: 'Lights',
+    title: 'Studio Lights',
+    icon: Sun,
+    accentClass: 'text-[#f2cb6b]',
+  },
+  {
     id: 'world',
-    label: 'Scene',
-    title: 'Scene, Lights & World',
+    label: 'World',
+    title: 'World & HDR/EXR Filter',
     icon: Globe,
+    accentClass: 'text-[#6ba2eb]',
+  },
+  {
+    id: 'gi',
+    label: 'GI & Bake',
+    title: 'Global Illumination, AO & Pre-Bake',
+    icon: Sparkles,
     accentClass: 'text-[#e0a64b]',
   },
   {
@@ -35,10 +58,10 @@ const TABS: {
     accentClass: 'text-[#e87d6b]',
   },
   {
-    id: 'mesh',
-    label: 'Mesh',
-    title: 'Mesh / Object Data & Pre-Bake',
-    icon: Triangle,
+    id: 'object',
+    label: 'Object',
+    title: 'Object Transform & Mesh Normals',
+    icon: Box,
     accentClass: 'text-[#62b886]',
   },
   {
@@ -51,31 +74,29 @@ const TABS: {
   {
     id: 'camera',
     label: 'Camera',
-    title: 'Camera & Website Config',
+    title: 'Camera & Asset Health',
     icon: Camera,
     accentClass: 'text-[#6ec47f]',
-  },
-  {
-    id: 'diagnostics',
-    label: 'Diagnostics',
-    title: 'Scene Diagnostics & glTF Metadata',
-    icon: Activity,
-    accentClass: 'text-[#6ba2eb]',
   },
 ];
 
 export function PropertiesPanel({
-  materialContent,
-  meshContent,
-  animationContent,
+  lightsContent,
   worldContent,
+  giBakeContent,
+  materialContent,
+  objectContent,
+  animationContent,
   cameraContent,
-  diagnosticsContent,
 }: PropertiesPanelProps) {
   const activeTab = useLabStore((s) => s.activePropertiesTab);
   const setActiveTab = useLabStore((s) => s.setActivePropertiesTab);
 
-  const currentTabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
+  // Normalize legacy tab IDs cleanly
+  const resolvedTab: PropertiesTabId =
+    activeTab === 'mesh' ? 'object' : activeTab === 'diagnostics' ? 'camera' : activeTab;
+
+  const currentTabMeta = TABS.find((t) => t.id === resolvedTab) ?? TABS[0];
 
   return (
     <section aria-label="Properties Editor" className="flex h-full flex-col bg-[#282828]">
@@ -84,7 +105,9 @@ export function PropertiesPanel({
         <span className="text-[11px] font-semibold tracking-wide text-[#e0e0e0]">
           {currentTabMeta.title}
         </span>
-        <span className="font-mono-tech text-[10px] uppercase text-[#828282]">Properties</span>
+        <span className="font-mono-tech text-[10px] uppercase text-[#828282]">
+          {currentTabMeta.label}
+        </span>
       </div>
 
       {/* Main Split: Left Vertical Icon Rail (Authentic Blender) + Scrollable Panel Body */}
@@ -93,11 +116,11 @@ export function PropertiesPanel({
           role="tablist"
           aria-orientation="vertical"
           aria-label="Properties sections"
-          className="flex w-[32px] shrink-0 flex-col items-center gap-1 border-r border-[#1a1a1a] bg-[#212121] py-1.5"
+          className="flex w-[34px] shrink-0 flex-col items-center gap-1 border-r border-[#1a1a1a] bg-[#212121] py-1.5"
         >
           {TABS.map((tab) => {
             const Icon = tab.icon;
-            const active = activeTab === tab.id;
+            const active = resolvedTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -127,12 +150,13 @@ export function PropertiesPanel({
         </nav>
 
         <div role="tabpanel" className="bl-scroll min-h-0 flex-1 overflow-y-auto bg-[#282828]">
-          {activeTab === 'material' && materialContent}
-          {activeTab === 'mesh' && meshContent}
-          {activeTab === 'animation' && animationContent}
-          {activeTab === 'world' && worldContent}
-          {activeTab === 'camera' && cameraContent}
-          {activeTab === 'diagnostics' && diagnosticsContent}
+          {resolvedTab === 'lights' && lightsContent}
+          {resolvedTab === 'world' && worldContent}
+          {resolvedTab === 'gi' && giBakeContent}
+          {resolvedTab === 'material' && materialContent}
+          {resolvedTab === 'object' && objectContent}
+          {resolvedTab === 'animation' && animationContent}
+          {resolvedTab === 'camera' && cameraContent}
         </div>
       </div>
     </section>

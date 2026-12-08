@@ -17,8 +17,9 @@ import { MaterialInspector } from '@/components/properties/MaterialInspector';
 import { MeshDataInspector } from '@/components/properties/MeshDataInspector';
 import { AnimationInspector } from '@/components/properties/AnimationInspector';
 import { LightingInspector } from '@/components/properties/LightingInspector';
+import { WorldInspector } from '@/components/properties/WorldInspector';
+import { GIBakeInspector } from '@/components/properties/GIBakeInspector';
 import { CameraInspector } from '@/components/properties/CameraInspector';
-import { DiagnosticsPanel } from '@/components/properties/DiagnosticsPanel';
 import { AnimationTimeline } from '@/components/timeline/AnimationTimeline';
 import { ExportStudioModal } from '@/components/export/ExportStudioModal';
 import { attachBlenderHotkeys } from '@/utils/hotkeys';
@@ -369,6 +370,55 @@ export function App() {
       }
       properties={
         <PropertiesPanel
+          lightsContent={
+            <LightingInspector
+              onAddLight={(kind) => {
+                const created = engineRef.current?.addSceneLight(kind);
+                if (created) toast.success(`Added ${created.name}`);
+              }}
+              onSelectObject={(uuid) => engineRef.current?.selectObject(uuid)}
+              onUpdateLight={(uuid, patch) => engineRef.current?.updateSceneLight(uuid, patch)}
+              onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
+              onSetLightBeamLength={(len) => engineRef.current?.setLightBeamLength(len)}
+              onDuplicateSelected={() => {
+                const res = engineRef.current?.duplicateSelectedObject();
+                if (res?.ok) toast.success(res.message);
+              }}
+              onDeleteSelected={() => {
+                const res = engineRef.current?.deleteSelectedObject();
+                if (res?.ok) toast.info(res.message);
+              }}
+            />
+          }
+          worldContent={
+            <WorldInspector
+              onSelectPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
+              onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
+              onUpdateRenderQuality={(patch) => engineRef.current?.updateRenderQuality(patch)}
+              onUploadEnvironment={handleLoadEnvironment}
+              onClearCustomEnvironment={() => engineRef.current?.clearCustomEnvironment()}
+            />
+          }
+          giBakeContent={
+            <GIBakeInspector
+              onAutoGenerateProbes={(scope) => engineRef.current?.autoGenerateGIProbes(scope)}
+              onUpdateGIProbeVolume={(patch) => engineRef.current?.updateGIProbeVolume(patch)}
+              onBakeGIProbes={async () => {
+                await engineRef.current?.bakeGIProbeVolume();
+              }}
+              onClearGIProbes={() => engineRef.current?.clearGIProbeVolume()}
+              onUpdateRenderQuality={(patch) => engineRef.current?.updateRenderQuality(patch)}
+              onRebakeContactShadow={() => engineRef.current?.rebakeContactShadow()}
+              onBakeScene={(mode, res) => {
+                const outcome = engineRef.current?.bakeSceneLighting(mode, res);
+                if (!outcome) return;
+                if (outcome.ok) toast.success(outcome.message);
+                else toast.warning(outcome.message);
+              }}
+              onRestoreSceneBake={() => engineRef.current?.restoreSceneFromBake()}
+              onOpenExportStudio={() => setExportStudioOpen(true)}
+            />
+          }
           materialContent={
             <MaterialInspector
               onSelectMaterial={(uuid) => engineRef.current?.selectMaterial(uuid)}
@@ -406,23 +456,23 @@ export function App() {
               onCopyMaterialDiff={handleCopyMaterialDiff}
             />
           }
-          meshContent={
+          objectContent={
             <MeshDataInspector
+              onUpdateTransform={(patch) => engineRef.current?.updateSelectedTransform(patch)}
+              onSetTransformSpace={(space) => engineRef.current?.setTransformSpace(space)}
+              onDuplicateSelected={() => {
+                const res = engineRef.current?.duplicateSelectedObject();
+                if (res?.ok) toast.success(res.message);
+              }}
+              onDeleteSelected={() => {
+                const res = engineRef.current?.deleteSelectedObject();
+                if (res?.ok) toast.info(res.message);
+              }}
               onSetMeshNormals={(uuid, mode, angle) =>
                 engineRef.current?.setMeshNormalsShading(uuid, mode, angle)
               }
               onResetMeshGeometry={(uuid) => engineRef.current?.resetMeshGeometry(uuid)}
-              onBakeMeshTexture={(uuid, res, mode) => {
-                const outcome = engineRef.current?.bakeMeshTexture(uuid, res, mode);
-                if (!outcome) return;
-                if (outcome.ok) toast.success(outcome.message);
-                else toast.warning(outcome.message);
-              }}
-              onRestoreMeshFromBake={(uuid) => engineRef.current?.restoreMeshFromBake(uuid)}
-              onDownloadBakedPng={(uuid) => {
-                const ok = engineRef.current?.downloadBakedTexturePng(uuid);
-                if (ok) toast.success('Downloaded pre-baked PNG texture');
-              }}
+              onOpenGIBakeTab={() => useLabStore.getState().setActivePropertiesTab('gi')}
             />
           }
           animationContent={
@@ -449,37 +499,6 @@ export function App() {
               }}
             />
           }
-          worldContent={
-            <LightingInspector
-              onAddLight={(kind) => {
-                const created = engineRef.current?.addSceneLight(kind);
-                if (created) toast.success(`Added ${created.name}`);
-              }}
-              onSelectObject={(uuid) => engineRef.current?.selectObject(uuid)}
-              onUpdateLight={(uuid, patch) => engineRef.current?.updateSceneLight(uuid, patch)}
-              onUpdateTransform={(patch) => engineRef.current?.updateSelectedTransform(patch)}
-              onSetTransformSpace={(space) => engineRef.current?.setTransformSpace(space)}
-              onSetLightBeamLength={(len) => engineRef.current?.setLightBeamLength(len)}
-              onDuplicateSelected={() => {
-                const res = engineRef.current?.duplicateSelectedObject();
-                if (res?.ok) toast.success(res.message);
-              }}
-              onDeleteSelected={() => {
-                const res = engineRef.current?.deleteSelectedObject();
-                if (res?.ok) toast.info(res.message);
-              }}
-              onSelectPreset={(preset) => engineRef.current?.selectLightingPreset(preset)}
-              onUpdateLighting={(patch) => engineRef.current?.updateLighting(patch)}
-              onSetRenderTier={(tier) => engineRef.current?.setRenderTier(tier)}
-              onUpdateRenderQuality={(patch) => engineRef.current?.updateRenderQuality(patch)}
-              onRebakeContactShadow={() => engineRef.current?.rebakeContactShadow()}
-              onRefreshBounceProbe={async () => {
-                await engineRef.current?.refreshBounceProbe();
-              }}
-              onUploadEnvironment={handleLoadEnvironment}
-              onClearCustomEnvironment={() => engineRef.current?.clearCustomEnvironment()}
-            />
-          }
           cameraContent={
             <CameraInspector
               onSetProjection={(proj) => engineRef.current?.setProjection(proj)}
@@ -491,7 +510,6 @@ export function App() {
               onOpenExportStudio={() => setExportStudioOpen(true)}
             />
           }
-          diagnosticsContent={<DiagnosticsPanel />}
         />
       }
       timeline={

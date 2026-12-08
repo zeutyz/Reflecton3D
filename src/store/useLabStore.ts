@@ -228,7 +228,7 @@ export const useLabStore = create<LabStoreState>((set) => ({
   giVolume: INITIAL_GI_VOLUME,
   sceneBake: INITIAL_SCENE_BAKE,
   viewport: INITIAL_VIEWPORT,
-  activePropertiesTab: 'world',
+  activePropertiesTab: 'lights',
   showRightDock: true,
   showTimelineDock: true,
   animation: INITIAL_ANIMATION,

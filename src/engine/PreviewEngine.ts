@@ -873,7 +873,7 @@ export class PreviewEngine {
     const info = this.sceneBuilder.addLight(kind, undefined, this.cursor3D.getSnapshot());
     this.syncSceneBuilderState();
     this.selectObject(info.uuid);
-    useLabStore.getState().setActivePropertiesTab('world');
+    useLabStore.getState().setActivePropertiesTab('lights');
     return info;
   }
 
