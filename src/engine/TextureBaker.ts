@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { LIGHTING_PRESETS } from './LightingManager';
 import { ensureUvAttribute } from './GeometryOps';
-import type { BakeResolution, BakeTargetMode, LightingState } from '@/types/lab';
+import type { DirectionalBounceSummary } from './GIProbeVolumeManager';
+import type {
+  BakeResolution,
+  BakeTargetMode,
+  LightingState,
+  SceneLightInfo,
+} from '@/types/lab';
 
 export interface BakeResult {
   material: THREE.Material;
@@ -57,6 +63,22 @@ const BAKE_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uHemiSky;
   uniform vec3 uHemiGround;
   uniform float uHemiIntensity;
+
+  // Authored Scene Lights (up to 4 custom Sun/Area/Spot/Point lights)
+  uniform int uCustomLightCount;
+  uniform vec3 uCustomLightPos[4];
+  uniform vec3 uCustomLightColor[4];
+  uniform float uCustomLightIntensity[4];
+  uniform float uCustomLightIsDirectional[4];
+
+  // Multi-Probe GI Volume 6-axis indirect bounce
+  uniform float uHasGiProbe;
+  uniform vec3 uGiPosX;
+  uniform vec3 uGiNegX;
+  uniform vec3 uGiPosY;
+  uniform vec3 uGiNegY;
+  uniform vec3 uGiPosZ;
+  uniform vec3 uGiNegZ;
 
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
@@ -123,10 +145,42 @@ const BAKE_FRAGMENT_SHADER = /* glsl */ `
     color += evalDirectLight(N, V, uFillDir, uFillColor, uFillIntensity, albedo, metal, rough);
     color += evalDirectLight(N, V, uRimDir, uRimColor, uRimIntensity, albedo, metal, rough);
 
+    // Authored Scene Lights (direct contribution from custom Sun/Area/Spot/Point lights)
+    for (int i = 0; i < 4; i++) {
+      if (i >= uCustomLightCount) break;
+      vec3 L = uCustomLightIsDirectional[i] > 0.5
+        ? normalize(uCustomLightPos[i])
+        : normalize(uCustomLightPos[i] - vWorldPos);
+      float dist = length(uCustomLightPos[i] - vWorldPos);
+      float atten = uCustomLightIsDirectional[i] > 0.5
+        ? 1.0
+        : 1.0 / (1.0 + dist * dist * 0.12);
+      color += evalDirectLight(
+        N,
+        V,
+        L,
+        uCustomLightColor[i],
+        uCustomLightIntensity[i] * atten,
+        albedo,
+        metal,
+        rough
+      );
+    }
+
     // Hemisphere diffuse IBL
     float hemiMix = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 hemiIrradiance = mix(uHemiGround, uHemiSky, hemiMix) * uHemiIntensity * uEnvIntensity;
     color += (1.0 - metal) * albedo * hemiIrradiance * 0.9;
+
+    // Baked 3D GI Probe Volume indirect bounce (6-axis directional bounce!)
+    if (uHasGiProbe > 0.5) {
+      vec3 n2 = N * N;
+      vec3 giBounce =
+        (N.x >= 0.0 ? uGiPosX : uGiNegX) * n2.x +
+        (N.y >= 0.0 ? uGiPosY : uGiNegY) * n2.y +
+        (N.z >= 0.0 ? uGiPosZ : uGiNegZ) * n2.z;
+      color += (1.0 - metal * 0.65) * albedo * giBounce * 1.15;
+    }
 
     // Specular IBL reflection
     vec3 R = reflect(-V, N);
@@ -246,6 +300,8 @@ function buildBakeShaderMaterial(
   normalMatrix: THREE.Matrix3,
   cameraPos: THREE.Vector3,
   lighting: LightingState,
+  sceneLights: SceneLightInfo[] = [],
+  giBounce: DirectionalBounceSummary | null = null,
 ): THREE.ShaderMaterial {
   const preset = LIGHTING_PRESETS[lighting.preset];
   const std = srcMat as THREE.MeshStandardMaterial;
@@ -258,6 +314,30 @@ function buildBakeShaderMaterial(
   const baseColor = std.color ? std.color.clone() : new THREE.Color('#cccccc');
   const emissive = std.emissive ? std.emissive.clone() : new THREE.Color('#000000');
   const attColor = isPhys && phys.attenuationColor ? phys.attenuationColor.clone() : new THREE.Color('#ffffff');
+
+  const enabledCustom = sceneLights.filter((l) => l.enabled && l.intensity > 0.01).slice(0, 4);
+  const customPos: THREE.Vector3[] = [];
+  const customColor: THREE.Color[] = [];
+  const customInt: number[] = [];
+  const customDir: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const l = enabledCustom[i];
+    if (l) {
+      customPos.push(new THREE.Vector3(...l.position));
+      customColor.push(new THREE.Color(l.color));
+      customInt.push(l.kind === 'area' ? l.intensity * 0.45 : l.intensity);
+      customDir.push(l.kind === 'sun' ? 1.0 : 0.0);
+    } else {
+      customPos.push(new THREE.Vector3(0, 5, 0));
+      customColor.push(new THREE.Color('#000000'));
+      customInt.push(0);
+      customDir.push(1.0);
+    }
+  }
+
+  const rigScale =
+    lighting.preset !== 'none' && lighting.presetRigEnabled ? lighting.lightIntensity : 0;
+  const envScale = lighting.preset === 'none' ? 0.08 : lighting.environmentIntensity;
 
   return new THREE.ShaderMaterial({
     vertexShader: BAKE_VERTEX_SHADER,
@@ -278,21 +358,33 @@ function buildBakeShaderMaterial(
       uClearcoat: { value: isPhys && typeof phys.clearcoat === 'number' ? phys.clearcoat : 0.0 },
       uTransmission: { value: isPhys && typeof phys.transmission === 'number' ? phys.transmission : 0.0 },
       uAttenuationColor: { value: attColor },
-      uEnvIntensity: { value: lighting.environmentIntensity },
+      uEnvIntensity: { value: envScale },
       uExposure: { value: lighting.exposure },
       uCameraPos: { value: cameraPos.clone() },
       uKeyDir: { value: rotateLightDir(preset.keyPosition, lighting.envRotation) },
       uKeyColor: { value: new THREE.Color(preset.keyColor) },
-      uKeyIntensity: { value: preset.keyIntensity * lighting.lightIntensity },
+      uKeyIntensity: { value: preset.keyIntensity * rigScale },
       uFillDir: { value: rotateLightDir(preset.fillPosition, lighting.envRotation) },
       uFillColor: { value: new THREE.Color(preset.fillColor) },
-      uFillIntensity: { value: preset.fillIntensity * lighting.lightIntensity },
+      uFillIntensity: { value: preset.fillIntensity * rigScale },
       uRimDir: { value: rotateLightDir(preset.rimPosition, lighting.envRotation) },
       uRimColor: { value: new THREE.Color(preset.rimColor) },
-      uRimIntensity: { value: preset.rimIntensity * lighting.lightIntensity },
+      uRimIntensity: { value: preset.rimIntensity * rigScale },
       uHemiSky: { value: new THREE.Color(preset.hemiSky) },
       uHemiGround: { value: new THREE.Color(preset.hemiGround) },
-      uHemiIntensity: { value: preset.hemiIntensity * lighting.lightIntensity },
+      uHemiIntensity: { value: preset.hemiIntensity * rigScale },
+      uCustomLightCount: { value: enabledCustom.length },
+      uCustomLightPos: { value: customPos },
+      uCustomLightColor: { value: customColor },
+      uCustomLightIntensity: { value: customInt },
+      uCustomLightIsDirectional: { value: customDir },
+      uHasGiProbe: { value: giBounce ? 1.0 : 0.0 },
+      uGiPosX: { value: giBounce ? giBounce.posX.clone() : new THREE.Color(0, 0, 0) },
+      uGiNegX: { value: giBounce ? giBounce.negX.clone() : new THREE.Color(0, 0, 0) },
+      uGiPosY: { value: giBounce ? giBounce.posY.clone() : new THREE.Color(0, 0, 0) },
+      uGiNegY: { value: giBounce ? giBounce.negY.clone() : new THREE.Color(0, 0, 0) },
+      uGiPosZ: { value: giBounce ? giBounce.posZ.clone() : new THREE.Color(0, 0, 0) },
+      uGiNegZ: { value: giBounce ? giBounce.negZ.clone() : new THREE.Color(0, 0, 0) },
     },
   });
 }
@@ -305,8 +397,19 @@ export class TextureBaker {
     lighting: LightingState;
     resolution: BakeResolution;
     targetMode: BakeTargetMode;
+    sceneLights?: SceneLightInfo[];
+    giBounce?: DirectionalBounceSummary | null;
   }): BakeResult {
-    const { renderer, mesh, camera, lighting, resolution, targetMode } = params;
+    const {
+      renderer,
+      mesh,
+      camera,
+      lighting,
+      resolution,
+      targetMode,
+      sceneLights = [],
+      giBounce = null,
+    } = params;
 
     const generatedUv = ensureUvAttribute(mesh.geometry);
     mesh.updateMatrixWorld(true);
@@ -320,7 +423,15 @@ export class TextureBaker {
 
     const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const shaderMats = srcMats.map((m) =>
-      buildBakeShaderMaterial(m, mesh.matrixWorld, normalMatrix, cameraPos, lighting),
+      buildBakeShaderMaterial(
+        m,
+        mesh.matrixWorld,
+        normalMatrix,
+        cameraPos,
+        lighting,
+        sceneLights,
+        giBounce,
+      ),
     );
 
     const bakeMesh = new THREE.Mesh(

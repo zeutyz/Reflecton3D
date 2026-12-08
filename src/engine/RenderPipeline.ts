@@ -111,16 +111,16 @@ export class RenderPipeline {
         transmissionResolutionScale: 1.0,
       };
     } else if (tier === 'standard-web') {
+      // Keep Contact Shadow & GTAO unlocked so users can preview AO/shadows on Standard Web too!
       this.state = {
         ...this.state,
         tier,
         bloomEnabled: false,
-        gtaoEnabled: false,
         contactShadow: true,
         transmissionResolutionScale: 0.5,
       };
     } else {
-      // basic-web: constrained mobile/basic renderer simulation
+      // basic-web: constrained mobile/basic renderer simulation (baked textures still work at full quality!)
       this.state = {
         ...this.state,
         tier,
@@ -212,10 +212,9 @@ export class RenderPipeline {
 
   public render(camera: THREE.Camera, allowPostProcessing: boolean): void {
     this.lastCamera = camera;
-    const useComposer =
-      allowPostProcessing &&
-      this.state.tier === 'studio-ultra' &&
-      (this.state.bloomEnabled || this.state.gtaoEnabled);
+    const gtaoActive = this.state.gtaoEnabled && this.state.tier !== 'basic-web';
+    const bloomActive = this.state.bloomEnabled && this.state.tier === 'studio-ultra';
+    const useComposer = allowPostProcessing && (bloomActive || gtaoActive);
 
     if (useComposer) {
       this.renderPass.camera = camera;
@@ -234,7 +233,7 @@ export class RenderPipeline {
       this.renderer.shadowMap.enabled = false;
     }
 
-    const gtaoActive = this.state.gtaoEnabled && this.state.tier === 'studio-ultra';
+    const gtaoActive = this.state.gtaoEnabled && this.state.tier !== 'basic-web';
     if (gtaoActive) {
       const pass = this.ensureGtaoPass();
       pass.enabled = true;

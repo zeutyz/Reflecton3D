@@ -8,6 +8,7 @@ import {
 import { ExportManager, slugifyAssetName, triggerDownload } from './ExportManager';
 import { TextureBaker } from './TextureBaker';
 import { disposeObject3D } from './AssetLoader';
+import type { DirectionalBounceSummary } from './GIProbeVolumeManager';
 import type {
   BundleExportOptions,
   BundleExportProgress,
@@ -25,6 +26,7 @@ export interface BundleExportParams {
   renderQuality: RenderQualityState;
   config: WebsiteExportConfig;
   contactShadowPng: Uint8Array | null;
+  giBounce?: DirectionalBounceSummary | null;
   options: BundleExportOptions;
   onProgress?: (progress: BundleExportProgress) => void;
 }
@@ -127,6 +129,7 @@ export class BundleExporter {
       renderQuality,
       config,
       contactShadowPng,
+      giBounce = null,
       options,
       onProgress,
     } = params;
@@ -195,6 +198,8 @@ export class BundleExporter {
                     lighting,
                     resolution: 512,
                     targetMode: 'unlit-basic',
+                    sceneLights: config.sceneLights,
+                    giBounce,
                   });
                   obj.material = res.material;
                   createdTexturesToDispose.push(res.texture);

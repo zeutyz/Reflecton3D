@@ -10,6 +10,8 @@ import { EditModeManager, type ScreenBoxRect } from './EditModeManager';
 import { AnimationManager } from './AnimationManager';
 import { RenderPipeline } from './RenderPipeline';
 import { SceneBounceProbe } from './SceneBounceProbe';
+import { GIProbeVolumeManager } from './GIProbeVolumeManager';
+import { bakeSmartAmbientOcclusion } from './AmbientOcclusionBaker';
 import { TextureBaker } from './TextureBaker';
 import {
   SceneBuilderManager,
@@ -41,6 +43,7 @@ import type {
   NavigationMode,
   RenderQualityState,
   RenderTier,
+  SceneBakeMode,
   SceneLightInfo,
   SceneLightKind,
   ScenePrimitiveKind,
@@ -66,6 +69,7 @@ export class PreviewEngine {
   private readonly animationManager: AnimationManager;
   private readonly renderPipeline: RenderPipeline;
   private readonly bounceProbe: SceneBounceProbe;
+  private readonly giVolume: GIProbeVolumeManager;
   private readonly sceneBuilder: SceneBuilderManager;
   private readonly transformController: TransformController;
   private readonly cursor3D: Cursor3DManager;
@@ -94,6 +98,8 @@ export class PreviewEngine {
   private assetRoot: THREE.Group | null = null;
   private currentMetadata: GltfMetadata | null = null;
   private shadingMode: ShadingMode = 'rendered';
+  private sceneBakeSavedColors = new Map<string, THREE.BufferAttribute | null>();
+  private sceneBakeSavedVertexColorFlags = new Map<THREE.Material, boolean>();
 
   private rafId: number | null = null;
   private lastFrameTime = performance.now();
@@ -147,6 +153,7 @@ export class PreviewEngine {
       INITIAL_RENDER_QUALITY,
     );
     this.bounceProbe = new SceneBounceProbe(this.renderer, this.scene, 256);
+    this.giVolume = new GIProbeVolumeManager(this.scene, this.renderer);
     this.sceneBuilder = new SceneBuilderManager(this.scene);
     this.selectionManager.setExtraRoots([
       this.sceneBuilder.userLightsGroup,
@@ -618,12 +625,236 @@ export class PreviewEngine {
         this.sceneBuilder.getHelpersGroup(),
         this.transformController.getHelperRoot(),
         this.cursor3D.root,
+        this.giVolume.visualGroup,
         this.renderPipeline.contactShadows.group,
       ],
       lights: this.sceneBuilder.getLightInfos(),
       intensity: rq.bounceIntensity,
     });
     this.lightingManager.setExternalEnvironmentOverride(envTex);
+  }
+
+  // --- Auto 3D GI Probe Volume (Blender Eevee / Unreal Lightmass Style) ---
+  public autoGenerateGIProbes(scope: 'scene' | 'selected' = 'scene'): void {
+    const targets: (THREE.Object3D | null | undefined)[] = [];
+    if (scope === 'selected') {
+      const uuid = useLabStore.getState().selectedObjectUuid;
+      const selected = this.selectionManager.getObjectByUuid(uuid);
+      if (selected && !(selected as THREE.Light).isLight) {
+        targets.push(selected);
+      }
+    }
+    if (targets.length === 0) {
+      if (this.assetRoot) targets.push(this.assetRoot);
+      if (this.sceneBuilder.userPrimitivesGroup.children.length > 0) {
+        targets.push(this.sceneBuilder.userPrimitivesGroup);
+      }
+    }
+
+    const next = this.giVolume.autoFitToTargets(targets);
+    useLabStore.getState().setGIVolume(next);
+  }
+
+  public updateGIProbeVolume(patch: {
+    density?: [number, number, number];
+    margin?: number;
+    visible?: boolean;
+    bounceIntensity?: number;
+  }): void {
+    if (patch.density) this.giVolume.setDensity(patch.density);
+    if (patch.margin !== undefined) this.giVolume.setMargin(patch.margin);
+    if (patch.visible !== undefined) this.giVolume.setVisible(patch.visible);
+    if (patch.bounceIntensity !== undefined) {
+      this.giVolume.setBounceIntensity(patch.bounceIntensity);
+    }
+    useLabStore.getState().setGIVolume(this.giVolume.getState());
+  }
+
+  public async bakeGIProbeVolume(): Promise<{ probeCount: number }> {
+    if (!this.giVolume.getState().active) {
+      this.autoGenerateGIProbes('scene');
+    }
+
+    const { state, envTexture } = await this.giVolume.bakeVolume({
+      lighting: this.lightingManager.getState(),
+      lights: this.sceneBuilder.getLightInfos(),
+      excludeObjects: [
+        this.assetRoot,
+        this.helpersGroup,
+        this.sceneBuilder.getHelpersGroup(),
+        this.transformController.getHelperRoot(),
+        this.cursor3D.root,
+        this.renderPipeline.contactShadows.group,
+      ],
+    });
+
+    if (envTexture) {
+      this.lightingManager.setExternalEnvironmentOverride(envTexture);
+    }
+    useLabStore.getState().setGIVolume(state);
+    return { probeCount: state.probeCount };
+  }
+
+  public clearGIProbeVolume(): void {
+    const next = this.giVolume.clear();
+    if (!this.renderPipeline.getState().bounceProbeEnabled) {
+      this.lightingManager.setExternalEnvironmentOverride(null);
+    }
+    useLabStore.getState().setGIVolume(next);
+  }
+
+  /**
+   * 1-Click Whole-Scene Pre-Bake (works in EVERY render tier — Studio Ultra, Standard, & Basic!).
+   * Supports:
+   * - 'ao-only': Smart ground/crevice Ambient Occlusion baked into glTF COLOR_0 (0 extra texture VRAM)
+   * - 'hybrid-pbr': Direct lights + GI Probe indirect bounce + AO baked onto textures while keeping PBR metals
+   * - 'full-unlit': Complete self-lit texture bake for ultra-fast mobile/basic web renderers
+   */
+  public bakeSceneLighting(
+    mode: SceneBakeMode,
+    resolution: BakeResolution = 1024,
+  ): { ok: boolean; message: string } {
+    const targetRoot = this.assetRoot ?? this.sceneBuilder.userPrimitivesGroup;
+    const meshes: THREE.Mesh[] = [];
+    targetRoot.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.visible) {
+        meshes.push(obj);
+      }
+    });
+
+    if (meshes.length === 0) {
+      return { ok: false, message: 'Load a .GLB asset or add a mesh object first to bake.' };
+    }
+
+    if (this.editModeManager.isActive()) {
+      useLabStore.getState().setEditMode(this.editModeManager.exit());
+    }
+
+    // Restore any prior bake first so re-baking is always clean and non-destructive
+    if (useLabStore.getState().sceneBake.isBaked) {
+      this.restoreSceneFromBake();
+    }
+
+    if (mode === 'ao-only') {
+      this.sceneBakeSavedColors.clear();
+      this.sceneBakeSavedVertexColorFlags.clear();
+      for (const m of meshes) {
+        const existingColor = m.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+        this.sceneBakeSavedColors.set(m.uuid, existingColor ? existingColor.clone() : null);
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((mat) => {
+          if (!this.sceneBakeSavedVertexColorFlags.has(mat)) {
+            this.sceneBakeSavedVertexColorFlags.set(
+              mat,
+              Boolean((mat as THREE.MeshStandardMaterial).vertexColors),
+            );
+          }
+        });
+      }
+
+      const res = bakeSmartAmbientOcclusion(targetRoot, {
+        strength: 0.62,
+        groundContactStrength: 0.52,
+        cavityStrength: 0.48,
+      });
+
+      useLabStore.getState().setSceneBake({
+        isBaked: true,
+        mode,
+        resolution,
+        bakedMeshCount: res.processedMeshes,
+      });
+      return {
+        ok: true,
+        message: `Baked Smart Ambient Occlusion across ${res.processedMeshes} mesh(es) (glTF ready)`,
+      };
+    }
+
+    const targetMode: BakeTargetMode = mode === 'full-unlit' ? 'unlit-basic' : 'lit-hybrid';
+    const lighting = this.lightingManager.getState();
+    const sceneLights = this.sceneBuilder.getLightInfos();
+    const giBounce = this.giVolume.getDirectionalBounceSummary();
+
+    let bakedCount = 0;
+    for (const mesh of meshes) {
+      try {
+        const res = this.textureBaker.bakeMesh({
+          renderer: this.renderer,
+          mesh,
+          camera: this.cameraRig.activeCamera,
+          lighting,
+          resolution,
+          targetMode,
+          sceneLights,
+          giBounce,
+        });
+        this.meshGeometryManager.applyBakedMaterial(mesh.uuid, res.material, res.previewDataUrl);
+        bakedCount++;
+      } catch {
+        // Skip unbakeable helper/degenerate mesh safely
+      }
+    }
+
+    const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSceneBake({
+      isBaked: bakedCount > 0,
+      mode,
+      resolution,
+      bakedMeshCount: bakedCount,
+    });
+    if (store.selectedObjectUuid) {
+      store.setSelectedMeshData(this.meshGeometryManager.getMeshDataInfo(store.selectedObjectUuid));
+    }
+    this.refreshSceneTree();
+
+    return {
+      ok: bakedCount > 0,
+      message:
+        bakedCount > 0
+          ? `Pre-baked ${resolution}px ${mode === 'full-unlit' ? 'Full Lighting + GI + AO' : 'Hybrid PBR + GI + AO'} on ${bakedCount} mesh(es)`
+          : 'Could not bake lighting onto current meshes.',
+    };
+  }
+
+  public restoreSceneFromBake(): void {
+    const targetRoot = this.assetRoot ?? this.sceneBuilder.userPrimitivesGroup;
+    targetRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+
+      if (this.sceneBakeSavedColors.has(obj.uuid)) {
+        const prevColor = this.sceneBakeSavedColors.get(obj.uuid);
+        if (prevColor) {
+          obj.geometry.setAttribute('color', prevColor);
+        } else {
+          obj.geometry.deleteAttribute('color');
+        }
+      }
+
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((mat) => {
+        if (this.sceneBakeSavedVertexColorFlags.has(mat)) {
+          (mat as THREE.MeshStandardMaterial).vertexColors =
+            this.sceneBakeSavedVertexColorFlags.get(mat) ?? false;
+          mat.needsUpdate = true;
+        }
+      });
+
+      this.meshGeometryManager.restoreLiveMaterialFromBake(obj.uuid);
+    });
+
+    this.sceneBakeSavedColors.clear();
+    this.sceneBakeSavedVertexColorFlags.clear();
+
+    const materials = this.materialManager.syncMeshReferences(this.buildCombinedMaterialRoot());
+    const store = useLabStore.getState();
+    store.setMaterials(materials);
+    store.setSceneBake({ isBaked: false, bakedMeshCount: 0 });
+    if (store.selectedObjectUuid) {
+      store.setSelectedMeshData(this.meshGeometryManager.getMeshDataInfo(store.selectedObjectUuid));
+    }
+    this.refreshSceneTree();
   }
 
   // --- Selection & Outliner Actions ---
@@ -1047,6 +1278,8 @@ export class PreviewEngine {
       lighting: this.lightingManager.getState(),
       resolution,
       targetMode,
+      sceneLights: this.sceneBuilder.getLightInfos(),
+      giBounce: this.giVolume.getDirectionalBounceSummary(),
     });
 
     const info = this.meshGeometryManager.applyBakedMaterial(
@@ -1321,6 +1554,7 @@ export class PreviewEngine {
         renderQuality: this.renderPipeline.getState(),
         config: this.getWebsiteExportConfig(),
         contactShadowPng,
+        giBounce: this.giVolume.getDirectionalBounceSummary(),
         options,
         onProgress,
       });
@@ -1470,6 +1704,7 @@ export class PreviewEngine {
     this.cursor3D.dispose();
     this.transformController.dispose();
     this.sceneBuilder.dispose();
+    this.giVolume.dispose();
     this.bounceProbe.dispose();
     this.renderPipeline.dispose();
     this.editModeManager.dispose();
