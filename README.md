@@ -43,10 +43,15 @@ Designed for the production pipeline:
 - **Dedicated Animation Tab (Dope Sheet & NLA)**: Inspect every animated object track with active motion ranges, **Solo** / **Mute** / **Jump** controls, NLA simultaneous clip layering, and 1-click **Split by Object** for merged Blender exports.
 - Play / Pause / Stop, Loop modes (`Repeat`, `Once`, `PingPong`), Speed presets (`0.25x`, `0.5x`, `1x`, `2x`), draggable playhead ruler, duration & estimated FPS/frame readout.
 
-### 6. Scene Creation, Studio Lighting & Website Scene Config (v2.0)
-- **Performant Studio Lights**: Add `Sun` (`DirectionalLight`), `Area Softbox` (`RectAreaLight` via `RectAreaLightUniformsLib`), `Spot` (`SpotLight`), and `Point` (`PointLight`) with physical **Kelvin color temperature (`1800K–12000K`)** + Color Picker, Intensity, geometry parameters (Softbox Width/Height, Spot Cone/Penumbra, Sun Shadow Frustum), and **game-engine per-light `Cast Shadow` toggles (ON by default)** + shadow map resolution (`512/1024/2048`) & global `Scene Shadows` / `Preset Rig` switches.
-- **Studio IBL & Color Management**: 5 procedural `PMREMGenerator` studio presets (100% offline): **Studio Soft**, **Studio High Contrast**, **Outdoor**, **Neutral**, **Dark Studio**, plus custom `.hdr` / `.exr` upload, Exposure, Tone Mapping (`ACESFilmic`, `AgX`, `Neutral`, `Reinhard`, `Cineon`, `Linear`), and Environment Rotation (`0°–360°`).
-- **Website Scene Config v2.0 (Export & Import)**: Save/Load full `scene-config.json` (renderer, IBL, all custom lights + Kelvin + shadows, staging objects, camera, and material overrides) or **Copy Three.js Scene Code** ready to paste directly into production websites.
+### 6. Scene Creation, Studio Lighting, GI & Export Studio (v3.0)
+- **World Environment IBL & `None (Manual)` Mode**: Choose **None (Manual)** (`scene.environment = null`, pure solid/transparent background with zero hidden fill) for 100% manual studio lighting, 5 offline procedural `PMREMGenerator` studio presets (**Studio Soft**, **Studio High Contrast**, **Outdoor**, **Neutral**, **Dark Studio**), or custom `.hdr` / `.exr` upload.
+- **Performant Studio Lights & Bounce Reflectors**: Add `Sun` (`DirectionalLight`), `Area Softbox` (`RectAreaLight` via `RectAreaLightUniformsLib`), `Spot`, `Point`, and photographic **`Bounce Reflector`** cards with physical **Kelvin color temperature (`1800K–12000K`)**, game-engine per-light **`Cast Shadow` toggles (ON by default)**, and Shadow Map resolution (`512/1024/2048`).
+- **Studio Shading & GI (Real-Time, Lightweight)**:
+  - **Real Silhouette Contact Shadows**: Official Three.js orthographic bottom-up depth blur capturing the exact footprint of rectangular cabinets/legs (0% per-frame cost once baked, exportable as `contact-shadow.png`).
+  - **Ambient Occlusion (`GTAOPass`)**: Native Ground Truth Ambient Occlusion for crisp crevice depth on doors, drawers, and hinges.
+  - **On-Demand GI Bounce Probe (`CubeCamera` + `PMREM` + `LightProbe`)**: Captures your custom lights, Cyclorama, and Bounce Reflectors to deliver authentic metallic reflections and diffuse light bounce even when World IBL is `None`.
+- **Centralized Export Studio (Multi-Quality `.ZIP` Bundle + `README.md`)**:
+  - One-click **Web Bundle (`.ZIP`)** exporting **`High`** (full PBR/Physical), **`Mid`** (`≤1024px` + Smart Baked Ambient Occlusion), and **`Low`** (`≤512px` + Full Pre-Baked Lighting & Bounce) tiers together with `contact-shadow.png`, `scene-config.json` (v3.0, re-importable), `setup-threejs.js` (auto-tier loader), and a complete `README.md` integration guide.
 
 ### 7. Quick Diagnostics & glTF Metadata
 - Live Viewport HUD & Diagnostics panel: Triangles, Vertices, Objects, Meshes, Materials, Textures, Animations, File Size, FPS, Frame Time, Draw Calls, Estimated Texture GPU Memory (VRAM), glTF extensions/generator metadata, and Web Readiness budget checks.

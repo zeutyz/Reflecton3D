@@ -440,10 +440,10 @@ export class SceneBuilderManager {
       defaultMetal = 0.1;
     } else if (kind === 'bounce-card') {
       // Photographic white studio bounce card / reflector panel (essential for metallic reflections & GI bounce)
-      geo = new THREE.PlaneGeometry(2.6, 3.2);
+      geo = new THREE.PlaneGeometry(2.6, 3.0);
       defaultName = this.nextName('Bounce_Reflector');
-      defaultPos = [-3.2, 1.65, 0.8];
-      defaultRotDeg = [0, 72, 0];
+      defaultPos = [-2.8, 1.5, -1.6];
+      defaultRotDeg = [0, 38, 0];
       defaultColor = '#f4f6fa';
       defaultRough = 0.92;
       defaultMetal = 0.0;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { SceneBuilderManager } from '@/engine/SceneBuilderManager';
+import { LIGHTING_PRESETS } from '@/engine/LightingManager';
 import { kelvinToHex } from '@/utils/kelvin';
 
 describe('Kelvin Color Temperature & SceneBuilderManager', () => {
@@ -116,5 +117,24 @@ describe('Kelvin Color Temperature & SceneBuilderManager', () => {
 
     builder.dispose();
     builder2.dispose();
+  });
+
+  it('supports Studio Bounce Reflector card and None (Manual) lighting preset with zero hidden fill', () => {
+    const nonePreset = LIGHTING_PRESETS['none'];
+    expect(nonePreset.keyIntensity).toBe(0);
+    expect(nonePreset.fillIntensity).toBe(0);
+    expect(nonePreset.rimIntensity).toBe(0);
+    expect(nonePreset.hemiIntensity).toBe(0);
+
+    const scene = new THREE.Scene();
+    const builder = new SceneBuilderManager(scene);
+    const { info: bounce, mesh: bounceMesh } = builder.addPrimitive('bounce-card');
+
+    expect(bounce.kind).toBe('bounce-card');
+    expect(bounce.castShadow).toBe(false);
+    expect((bounceMesh.material as THREE.MeshStandardMaterial).side).toBe(THREE.DoubleSide);
+    expect((bounceMesh.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(0);
+
+    builder.dispose();
   });
 });

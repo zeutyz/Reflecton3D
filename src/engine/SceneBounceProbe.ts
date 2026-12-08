@@ -141,39 +141,41 @@ export class SceneBounceProbe {
     try {
       this.cubeCamera.position.copy(params.center);
       this.cubeCamera.update(this.renderer, this.scene);
-
-      // Build prefiltered PMREM specular reflection map from the captured studio cubemap
-      const nextPmrem = this.pmremGenerator.fromCubemap(this.cubeTarget.texture);
-      if (this.pmremTarget) {
-        this.pmremTarget.dispose();
-      }
-      this.pmremTarget = nextPmrem;
-
-      // Compute 3rd-order Spherical Harmonics diffuse bounce light via official LightProbeGenerator
-      try {
-        const computed = await LightProbeGenerator.fromCubeRenderTarget(
-          this.renderer,
-          this.cubeTarget,
-        );
-        this.lightProbe.sh.copy(computed.sh);
-      } catch {
-        // Fallback if headless WebGL software driver rejects async float cubemap readback
-        this.lightProbe.sh.zero();
-      }
-
-      this.lightProbe.visible = this.enabled;
-      this.lightProbe.intensity = this.enabled ? this.intensity * 0.75 : 0;
     } finally {
+      // Restore scene objects IMMEDIATELY after synchronous cubemap render
+      // so the hero product is NEVER hidden during async LightProbe readback!
       this.scene.remove(proxyGroup);
       disposableGeos.forEach((g) => g.dispose());
       disposableMats.forEach((m) => m.dispose());
       for (const item of savedVisibility) {
         item.obj.visible = item.visible;
       }
-      if (!this.enabled) {
-        this.lightProbe.visible = prevProbeVisible;
-      }
       this.renderer.setRenderTarget(prevTarget);
+    }
+
+    // Build prefiltered PMREM specular reflection map from the captured studio cubemap
+    const nextPmrem = this.pmremGenerator.fromCubemap(this.cubeTarget.texture);
+    if (this.pmremTarget) {
+      this.pmremTarget.dispose();
+    }
+    this.pmremTarget = nextPmrem;
+
+    // Compute 3rd-order Spherical Harmonics diffuse bounce light via official LightProbeGenerator
+    try {
+      const computed = await LightProbeGenerator.fromCubeRenderTarget(
+        this.renderer,
+        this.cubeTarget,
+      );
+      this.lightProbe.sh.copy(computed.sh);
+    } catch {
+      // Fallback if headless WebGL software driver rejects async float cubemap readback
+      this.lightProbe.sh.zero();
+    }
+
+    this.lightProbe.visible = this.enabled;
+    this.lightProbe.intensity = this.enabled ? this.intensity * 0.75 : 0;
+    if (!this.enabled) {
+      this.lightProbe.visible = prevProbeVisible;
     }
 
     return this.getEnvironmentTexture();
